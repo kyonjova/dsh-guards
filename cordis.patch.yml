@@ -1,0 +1,29 @@
+# dsh-guards — Loop, stall, stop, and no-finish runtime guards for DSH.
+# Defaults to observeOnly: true and trimMode: bounded-cut so new deployments
+# can calibrate against real transcripts before enabling active interventions.
+# Switch globally here, or per-session with `/guards observe off`.
+- insert:
+    - id: guards
+      name: dsh-guards
+      config:
+        observeOnly: true
+        trimMode: bounded-cut
+        guards:
+          loop: true
+          stall: true
+          stop: true
+          action: false
+        budgets:
+          maxCompactionRounds: 2
+          firesPerCompaction: 3
+          loopHaltFire: 9
+          stallHaltFire: 9
+          stopBaseCap: 10
+          stopMaxResets: 10
+          stopAbsoluteCap: 110
+          stopCloseoutTurns: 2
+          maxNoFinishRetries: 2
+          actionWarnCount: 3
+          actionFirmCount: 5
+          actionResultStreak: 3
+          actionLargeStubChars: 8000

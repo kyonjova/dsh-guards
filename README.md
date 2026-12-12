@@ -1,0 +1,58 @@
+# `dsh-guards`
+
+Loop, stall, stop, and no-finish runtime guards for DeepSeek Harness (`@deepseek-ai/dsh` `>=0.2.2-rc.5 <0.4.0-0`).
+
+## Scope
+
+`dsh-guards` installs four coordinated guards and one stream-liveness safeguard around DSH's event-sourced agent loop without duplicating protections DSH adapters already ship (`streamIdleTimeoutMs` 5-minute idle timeout and `EMPTY_RESPONSE` empty-block retry):
+
+| Guard | Hook Point | Purpose |
+|---|---|---|
+| **Loop guard** | `llm/stream` + `agent/turn-stopping` | Detects 10 repetition/thrash signatures independently across `text`, `reasoning`, and per-tool-call JSON deltas with false-positive gates (code fences, blockquotes, >90% whitespace, multi-line ASCII art, concrete technical anchors). |
+| **No-finish reconcile** | `llm/stream` + `agent/request-error` | Converts provider streams that drain without a terminal `finish` chunk into retryable `STREAM_NO_FINISH` failures with a bounded retry budget. |
+| **Stall guard** | `agent/turn-stopping` | Classifies premature `stop` completions: stranded tool-call markup (`eaten-call`), stray closing tags (`stray-closer`), echoed harness markers (`marker-echo`), reasoning-only stops (`silent`), trailing colons (`colon`), and unexecuted intent (`intent-without-action`). |
+| **Stop guard** | `agent/turn-stopping` | Gates clean stops against `dsh-tool-todo` (`todo/write`) open items with a progress-reset continuation budget and closeout turns. Backs off automatically when an active `ctx.goals` objective is armed. |
+| **Action guard** | `tools/post-execute` | Tracks canonical `(tool_name, normalized_arguments)` calls, consecutive identical result-hash streaks, unchanged reads (reset on file mutations), and large byte-identical duplicate output stubbing. Exempts polling/wait tools; off by default (`guards.action: false`). |
+
+## Defaults & Compatibility
+
+- **`observeOnly: true` (default):** All enabled detectors run and log `plugin:dsh-guards/event` records without cutting streams, steering, or compacting. Switch globally in `cordis.patch.yml` or per-session via `/guards observe off`.
+- **`trimMode: 'bounded-cut'` (default) and `'projection'` (opt-in):**
+  - `bounded-cut` cuts looping streams cleanly without writing projection records.
+  - `projection` appends `ignorable: true` `plugin:dsh-guards/trim` records interpreted via `ctx.sessions.registerMessageProjection()` to slice `trim_at` prefixes on loop/stall hits and run second-strike reasoning ramp repair across the current turn while keeping raw stored messages intact and remaining restorable even if `dsh-guards` is unloaded.
+- **Per-session persistence:** Toggles recorded via `/guards` survive restarts and session forks automatically.
+
+## Commands & WebUI
+
+When `ctx.commands` is composed:
+
+```text
+/guards                         # show current mode, toggles, turn counters, and last event
+/guards observe on|off          # switch between observe-only and active intervention
+/guards trim bounded-cut|projection
+/guards enable loop|stall|stop|action|all
+/guards disable loop|stall|stop|action|all
+```
+
+In the `web` profile (`dsh-web-app`), [lib/client.js](./lib/client.js) registers:
+- A session-header status pill and toggle popover in `conversation.session.header.utilities` (mode, trim mode, per-guard switches, and latest event).
+- An inline status banner with a quick disable action in `conversation.chat.turnTail` on turns where a guard fires.
+
+## Calibration & Testing
+
+Run the unit and integration test suite:
+
+```sh
+node --test test/*.test.js
+```
+
+Calibrate against stored DSH sessions before switching `observeOnly` to `false`:
+
+```sh
+node bin/calibrate.js --dir ~/.dsh/sessions --show 25
+node bin/calibrate.js --dir ~/.dsh/sessions --json --fail-on-hit
+```
+
+## Configuration
+
+See [cordis.patch.yml](./cordis.patch.yml) for the complete default configuration block (`observeOnly`, `trimMode`, `guards.*`, and `budgets.*`).
