@@ -2,6 +2,46 @@
 
 Loop, stall, stop, and no-finish runtime guards for DeepSeek Harness (`@deepseek-ai/dsh` `>=0.2.2-rc.5 <0.4.0-0`).
 
+## Installation & Rollback
+
+### Install
+
+Install into the `web` profile (and optionally `dsh-tui`, `acp`, `headless`):
+
+```sh
+dsh plugin --profile web add "file:$(pwd)"
+systemctl --user restart dsh-web.service
+```
+
+To install across all local profiles (`web`, `dsh-tui`, `acp`, `headless`):
+
+```sh
+for p in web dsh-tui acp headless; do
+  dsh plugin --profile "$p" add "file:$(pwd)"
+done
+systemctl --user restart dsh-web.service
+```
+
+### Uninstall / Rollback
+
+Remove from the `web` profile and restart `dsh-web.service`:
+
+```sh
+dsh plugin --profile web remove dsh-guards
+systemctl --user restart dsh-web.service
+```
+
+Or remove from all local profiles:
+
+```sh
+for p in web dsh-tui acp headless; do
+  dsh plugin --profile "$p" remove dsh-guards
+done
+systemctl --user restart dsh-web.service
+```
+
+Existing session logs remain readable after uninstalling because `plugin:dsh-guards/*` records are stored with `ignorable: true`.
+
 ## Scope
 
 `dsh-guards` installs four coordinated guards and one stream-liveness safeguard around DSH's event-sourced agent loop without duplicating protections DSH adapters already ship (`streamIdleTimeoutMs` 5-minute idle timeout and `EMPTY_RESPONSE` empty-block retry):
