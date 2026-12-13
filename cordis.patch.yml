@@ -13,6 +13,7 @@
           stall: true
           stop: true
           action: false
+          todo: true
         budgets:
           maxCompactionRounds: 2
           firesPerCompaction: 3
@@ -27,3 +28,6 @@
           actionFirmCount: 5
           actionResultStreak: 3
           actionLargeStubChars: 8000
+          todoIntervalSteps: 8
+          todoIntervalMinutes: 5
+          todoMaxReminderChars: 8192

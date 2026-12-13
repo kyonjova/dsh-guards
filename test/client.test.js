@@ -94,7 +94,7 @@ test('client.js registers header control and turnTail banner slots and executes 
   const guardsView = {
     observeOnly: true,
     trimMode: 'bounded-cut',
-    enabled: { loop: true, stall: true, stop: true, action: false },
+    enabled: { loop: true, stall: true, stop: true, action: false, todo: true },
     lastEvent: {
       guard: 'loop',
       signature: 'verbatim-tail-repeat',
@@ -111,12 +111,33 @@ test('client.js registers header control and turnTail banner slots and executes 
   assert.equal(tree.type, 'div')
   assert.equal(tree.props['data-dsh-guards-control'], 'true')
 
-  // Verify GuardsTurnBanner renders only for matching turn.
+  // Verify GuardsTurnBanner renders only for matching turn and supports todo guard disable button.
   const Banner = registeredSlots[1].component
   assert.equal(Banner({ turn: { turn: 1 }, useProjection: () => guardsView, runCommand: injected.runCommand }), null)
   const bannerTree = Banner({ turn: { turn: 2 }, useProjection: () => guardsView, runCommand: injected.runCommand })
   assert.equal(bannerTree.type, 'div')
   assert.equal(bannerTree.props['data-dsh-guards-banner'], 'observe')
+
+  const todoBannerTree = Banner({
+    turn: { turn: 3 },
+    useProjection: () => ({
+      ...guardsView,
+      lastEvent: {
+        guard: 'todo',
+        signature: 'stale-steps',
+        channel: 'turn',
+        turn: 3,
+        step: 9,
+        action: 'nudge',
+        fireCount: 1,
+        time: 456,
+      },
+    }),
+    runCommand: injected.runCommand,
+  })
+  assert.equal(todoBannerTree.type, 'div')
+  assert.equal(todoBannerTree.props['data-dsh-guards-banner'], 'nudge')
+  assert.equal(todoBannerTree.children[1].children[0], 'Disable todo')
 })
 
 test('guards projection wire view memoizes reference across unrelated events and validates with Zod v4', async () => {

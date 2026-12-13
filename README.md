@@ -53,10 +53,11 @@ Existing session logs remain readable after uninstalling because `plugin:dsh-gua
 | **Stall guard** | `agent/turn-stopping` | Classifies premature `stop` completions: stranded tool-call markup (`eaten-call`), stray closing tags (`stray-closer`), echoed harness markers (`marker-echo`), reasoning-only stops (`silent`), trailing colons (`colon`), and unexecuted intent (`intent-without-action`). |
 | **Stop guard** | `agent/turn-stopping` | Gates clean stops against `dsh-tool-todo` (`todo/write`) open items with a progress-reset continuation budget and closeout turns. Backs off automatically when an active `ctx.goals` objective is armed. |
 | **Action guard** | `tools/post-execute` | Tracks canonical `(tool_name, normalized_arguments)` calls, consecutive identical result-hash streaks, unchanged reads (reset on file mutations), and large byte-identical duplicate output stubbing. Exempts polling/wait tools; off by default (`guards.action: false`). |
+| **Todo nudge** | `agent/pre-step` | Injects an advisory `<system-reminder>` with the current unfinished `todo_write` checklist when an active todo list remains unchanged for `todoIntervalSteps` (default `8`) assistant steps or `todoIntervalMinutes` (default `5`) wall-clock minutes. Fires only for presets exposing `todo_write`, skips stale lists from unrelated turns, avoids double-firing alongside upstream `dsh-tool-todo` reminders, and runs independently of `observeOnly` (`guards.todo: true` by default). |
 
 ## Defaults & Compatibility
 
-- **`observeOnly: true` (default):** All enabled detectors run and log `plugin:dsh-guards/event` records without cutting streams, steering, or compacting. Switch globally in `cordis.patch.yml` or per-session via `/guards observe off`.
+- **`observeOnly: true` (default):** Interventional guards (`loop`, `stall`, `stop`, `action`) run and log `plugin:dsh-guards/event` records without cutting streams, steering, or compacting. Switch globally in `cordis.patch.yml` or per-session via `/guards observe off`. The advisory `todo` nudge is controlled independently by `guards.todo` (default `true`) and still injects reminders while `observeOnly: true`.
 - **`trimMode: 'bounded-cut'` (default) and `'projection'` (opt-in):**
   - `bounded-cut` cuts looping streams cleanly without writing projection records.
   - `projection` appends `ignorable: true` `plugin:dsh-guards/trim` records interpreted via `ctx.sessions.registerMessageProjection()` to slice `trim_at` prefixes on loop/stall hits and run second-strike reasoning ramp repair across the current turn while keeping raw stored messages intact and remaining restorable even if `dsh-guards` is unloaded.
@@ -70,8 +71,8 @@ When `ctx.commands` is composed:
 /guards                         # show current mode, toggles, turn counters, and last event
 /guards observe on|off          # switch between observe-only and active intervention
 /guards trim bounded-cut|projection
-/guards enable loop|stall|stop|action|all
-/guards disable loop|stall|stop|action|all
+/guards enable loop|stall|stop|action|todo|all
+/guards disable loop|stall|stop|action|todo|all
 ```
 
 In the `web` profile (`dsh-web-app`), [lib/client.js](./lib/client.js) registers:
