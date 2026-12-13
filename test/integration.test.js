@@ -384,16 +384,18 @@ test('stale pendingLoopHit from step 1 cannot trim or fire against step 2 assist
   assert.equal(h.steers.length, 0)
 })
 
-test('/guards enable all and disable all toggle action alongside loop, stall, stop', () => {
-  const h = createMockHarness({ observeOnly: true, guards: { action: false } })
+test('/guards enable all and disable all toggle action and todo alongside loop, stall, stop', () => {
+  const h = createMockHarness({ observeOnly: true, guards: { action: false, todo: false } })
   const en = h.command.handler({ agent: h.agent, rawInput: 'enable all' })
   assert.equal(en.kind, 'success')
   assert.equal(h.getProjState().configOverrides.action, true)
+  assert.equal(h.getProjState().configOverrides.todo, true)
   assert.equal(h.getProjState().configOverrides.loop, true)
 
   const dis = h.command.handler({ agent: h.agent, rawInput: 'disable all' })
   assert.equal(dis.kind, 'success')
   assert.equal(h.getProjState().configOverrides.action, false)
+  assert.equal(h.getProjState().configOverrides.todo, false)
   assert.equal(h.getProjState().configOverrides.loop, false)
 })
 

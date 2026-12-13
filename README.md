@@ -44,7 +44,7 @@ Existing session logs remain readable after uninstalling because `plugin:dsh-gua
 
 ## Scope
 
-`dsh-guards` installs four coordinated guards and one stream-liveness safeguard around DSH's event-sourced agent loop without duplicating protections DSH adapters already ship (`streamIdleTimeoutMs` 5-minute idle timeout and `EMPTY_RESPONSE` empty-block retry):
+`dsh-guards` installs five coordinated guards and one stream-liveness safeguard around DSH's event-sourced agent loop without duplicating protections DSH adapters already ship (`streamIdleTimeoutMs` 5-minute idle timeout and `EMPTY_RESPONSE` empty-block retry):
 
 | Guard | Hook Point | Purpose |
 |---|---|---|
@@ -53,7 +53,7 @@ Existing session logs remain readable after uninstalling because `plugin:dsh-gua
 | **Stall guard** | `agent/turn-stopping` | Classifies premature `stop` completions: stranded tool-call markup (`eaten-call`), stray closing tags (`stray-closer`), echoed harness markers (`marker-echo`), reasoning-only stops (`silent`), trailing colons (`colon`), and unexecuted intent (`intent-without-action`). |
 | **Stop guard** | `agent/turn-stopping` | Gates clean stops against `dsh-tool-todo` (`todo/write`) open items with a progress-reset continuation budget and closeout turns. Backs off automatically when an active `ctx.goals` objective is armed. |
 | **Action guard** | `tools/post-execute` | Tracks canonical `(tool_name, normalized_arguments)` calls, consecutive identical result-hash streaks, unchanged reads (reset on file mutations), and large byte-identical duplicate output stubbing. Exempts polling/wait tools; off by default (`guards.action: false`). |
-| **Todo nudge** | `agent/pre-step` | Injects an advisory `<system-reminder>` with the current unfinished `todo_write` checklist when an active todo list remains unchanged for `todoIntervalSteps` (default `8`) assistant steps or `todoIntervalMinutes` (default `5`) wall-clock minutes. Fires only for presets exposing `todo_write`, skips stale lists from unrelated turns, avoids double-firing alongside upstream `dsh-tool-todo` reminders, and runs independently of `observeOnly` (`guards.todo: true` by default). |
+| **Todo nudge** | `agent/pre-step` | Injects an advisory `<system-reminder>` with the current unfinished `todo_write` checklist when an active todo list remains unchanged for `todoIntervalSteps` (default `8`) assistant steps or `todoIntervalMinutes` (default `5`) wall-clock minutes. Fires only when `todo_write` is exposed as a direct native tool (e.g., `standard` and `cordis` presets; skipped in `chat`, `minimal`, and `ptc`), skips stale lists from unrelated turns, avoids double-firing alongside upstream `dsh-tool-todo` reminders, yields to `dsh-guards` steers on the same step, and runs independently of `observeOnly` (`guards.todo: true` by default). |
 
 ## Defaults & Compatibility
 
