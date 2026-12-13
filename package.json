@@ -1,7 +1,7 @@
 {
   "name": "dsh-guards",
   "version": "0.1.0",
-  "description": "Loop, stall, stop, and no-finish runtime guards for DeepSeek Harness (DSH).",
+  "description": "Loop, stall, stop, action, todo-nudge, and no-finish runtime guards for DeepSeek Harness (DSH).",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

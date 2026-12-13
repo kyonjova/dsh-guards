@@ -522,3 +522,75 @@ test('H1 regression: registerOutermostPreStep stays outermost over { prepend: tr
     await ctx.fiber.dispose()
   }
 })
+
+test('HIGH-1 regression: registerOutermostPreStep survives same-tick prepend followed by fiber.restart() and fiber.update() without INACTIVE_EFFECT', async () => {
+  const req = createRequire('/path/to/dsh/package.json')
+  const { Context } = await import(req.resolve('@deepseek-ai/cordis'))
+
+  for (const reloadAction of ['restart', 'update']) {
+    const ctx = new Context()
+    const uncaught = []
+    const onUncaught = (err) => uncaught.push(err)
+    process.on('uncaughtException', onUncaught)
+
+    try {
+      const callOrder = []
+      const guardsPlugin = (childCtx) => {
+        const dispose = registerOutermostPreStep(childCtx, async (_payload, next) => {
+          const decision = await next()
+          callOrder.push('guards')
+          return decision
+        })
+        childCtx.effect(() => dispose)
+      }
+
+      const guardsFiber = ctx.plugin(guardsPlugin, { version: 1 })
+      await new Promise((r) => setTimeout(r, 10))
+
+      // Trigger multiple synchronous prepends in the same tick right before reloading guardsFiber.
+      ctx.on(
+        'agent/pre-step',
+        async (_payload, next) => {
+          const decision = await next()
+          callOrder.push('other-1')
+          return decision
+        },
+        { prepend: true },
+      )
+      ctx.on(
+        'agent/pre-step',
+        async (_payload, next) => {
+          const decision = await next()
+          callOrder.push('other-2')
+          return decision
+        },
+        { prepend: true },
+      )
+
+      if (reloadAction === 'restart') {
+        await guardsFiber.restart()
+      } else {
+        await guardsFiber.update({ version: 2 })
+      }
+      await new Promise((r) => setTimeout(r, 15))
+
+      assert.equal(
+        uncaught.length,
+        0,
+        `expected zero uncaught errors on ${reloadAction}, got: ${uncaught.map((e) => e?.message).join('; ')}`,
+      )
+
+      // After reload settles, guards must still unwind outermost (last in post-next order) with no leaked duplicate.
+      callOrder.length = 0
+      await ctx.waterfall('agent/pre-step', {}, async () => {
+        callOrder.push('inner')
+        return { kind: 'enter', messages: [] }
+      })
+      assert.equal(callOrder.filter((x) => x === 'guards').length, 1)
+      assert.equal(callOrder.at(-1), 'guards')
+    } finally {
+      process.off('uncaughtException', onUncaught)
+      await ctx.fiber.dispose()
+    }
+  }
+})
