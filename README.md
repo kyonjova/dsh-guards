@@ -78,6 +78,7 @@ When `ctx.commands` is composed:
 In the `web` profile (`dsh-web-app`), [lib/client.js](./lib/client.js) registers:
 - A session-header status pill and toggle popover in `conversation.session.header.utilities` (mode, trim mode, per-guard switches, and latest event).
 - An inline status banner with a quick disable action in `conversation.chat.turnTail` on turns where a guard fires.
+- A live global defaults configuration page in `plugins.row.config` (**Plugins → `dsh-guards` → Configure**) that edits volatile profile defaults without restarting `dsh web`.
 
 ## Calibration & Testing
 

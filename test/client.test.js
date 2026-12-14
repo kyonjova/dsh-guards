@@ -38,6 +38,9 @@ function loadClientModule() {
     useState(init) {
       return [typeof init === 'function' ? init() : init, () => {}]
     },
+    useMemo(fn) {
+      return fn()
+    },
     useRef(init) {
       return { current: init }
     },
@@ -78,9 +81,11 @@ test('client.js registers header control and turnTail banner slots and executes 
 
   mod.apply(ctx)
 
-  assert.equal(registeredSlots.length, 2)
+  assert.equal(registeredSlots.length, 3)
   assert.equal(registeredSlots[0].meta.name, 'conversation.session.header.utilities')
   assert.equal(registeredSlots[1].meta.name, 'conversation.chat.turnTail')
+  assert.equal(registeredSlots[2].meta.name, 'plugins.row.config')
+  assert.equal(registeredSlots[2].meta.key, 'dsh-guards#guards')
 
   // Verify injected runner executes remote commands cleanly.
   const injected = registeredSlots[0].meta.inject('sess-42')
@@ -207,4 +212,68 @@ test('guards projection wire view stays Object.is-stable when concurrent session
   })
   const viewA2 = def.wire.view(stateA)
   assert.equal(Object.is(viewA1, viewA2), true)
+})
+
+test('plugins.row.config GuardsConfigPage computes minimal set/unset mutation ops and validates bounds', () => {
+  const mod = loadClientModule()
+  const {
+    GuardsConfigPage,
+    computeMutationOps,
+    computeResetOps,
+    normalizeConfigSnapshot,
+  } = mod._internal
+
+  assert.equal(
+    GuardsConfigPage({ view: 'summary' }),
+    'Configure global defaults for loop, stall, stop, action, and todo-nudge guards.',
+  )
+
+  const accepted = normalizeConfigSnapshot({
+    observeOnly: true,
+    trimMode: 'bounded-cut',
+    guards: { loop: true, stall: true, stop: true, action: false, todo: true },
+    budgets: { todoIntervalSteps: 8, todoIntervalMinutes: 5, todoMaxReminderChars: 8192 },
+  })
+
+  // No changes -> zero ops, zero errors.
+  assert.deepEqual(JSON.parse(JSON.stringify(computeMutationOps(accepted, accepted))), { ops: [], errors: {} })
+
+  // Editing observeOnly, guards.todo, and budgets.todoIntervalSteps emits minimal nested set ops.
+  const edited = {
+    ...accepted,
+    observeOnly: false,
+    guards: { ...accepted.guards, todo: false },
+    budgets: { ...accepted.budgets, todoIntervalSteps: '12' },
+  }
+  const { ops, errors } = JSON.parse(JSON.stringify(computeMutationOps(edited, accepted)))
+  assert.deepEqual(errors, {})
+  assert.deepEqual(ops, [
+    { op: 'set', path: ['observeOnly'], value: false },
+    { op: 'set', path: ['guards', 'todo'], value: false },
+    { op: 'set', path: ['budgets', 'todoIntervalSteps'], value: 12 },
+  ])
+
+  // Invalid todoMaxReminderChars < 681 produces field error and blocks ops.
+  const bad = {
+    ...accepted,
+    budgets: { ...accepted.budgets, todoMaxReminderChars: '500' },
+  }
+  const badRes = computeMutationOps(bad, accepted)
+  assert.ok(badRes.errors.todoMaxReminderChars)
+
+  // Reset emits unset ops only for overridden paths present in user layer.
+  const resetOps = JSON.parse(
+    JSON.stringify(
+      computeResetOps({
+        observeOnly: false,
+        guards: { todo: false },
+        budgets: { todoIntervalSteps: 12 },
+      }),
+    ),
+  )
+  assert.deepEqual(resetOps, [
+    { op: 'unset', path: ['observeOnly'] },
+    { op: 'unset', path: ['guards', 'todo'] },
+    { op: 'unset', path: ['budgets', 'todoIntervalSteps'] },
+  ])
 })

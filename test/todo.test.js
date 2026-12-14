@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { buildSchemasteryConfig, resolveConfig } from '../lib/config.js'
+import { buildSchemasteryConfig, createLiveConfig, readVolatile, resolveConfig } from '../lib/config.js'
 import { createGuardsCommandDefinition } from '../lib/commands.js'
 import { formatTodoNudgeText, MIN_TODO_NUDGE_CHARS, TODO_NUDGE_SUMMARY } from '../lib/prompts.js'
 import {
@@ -411,8 +411,23 @@ test('M2 regression: resolveConfig and Schemastery reject invalid todoIntervalSt
   assert.throws(() => Schema({ budgets: { todoMaxReminderChars: 512 } }))
   assert.throws(() => Schema({ budgets: { todoMaxReminderChars: MIN_TODO_NUDGE_CHARS - 1 } }))
   const parsed = Schema({ budgets: { todoIntervalSteps: 1, todoMaxReminderChars: MIN_TODO_NUDGE_CHARS } })
-  assert.equal(parsed.budgets.todoIntervalSteps, 1)
-  assert.equal(parsed.budgets.todoMaxReminderChars, MIN_TODO_NUDGE_CHARS)
+  assert.equal(readVolatile(parsed.budgets.todoIntervalSteps), 1)
+  assert.equal(readVolatile(parsed.budgets.todoMaxReminderChars), MIN_TODO_NUDGE_CHARS)
+
+  // Live config reflects in-place Volatile updates without plugin restart.
+  let liveSteps = 8
+  let liveTodo = true
+  const liveCfg = createLiveConfig({
+    observeOnly: { get: () => true },
+    guards: { todo: { get: () => liveTodo } },
+    budgets: { todoIntervalSteps: { get: () => liveSteps } },
+  })
+  assert.equal(liveCfg.guards.todo, true)
+  assert.equal(liveCfg.budgets.todoIntervalSteps, 8)
+  liveTodo = false
+  liveSteps = 12
+  assert.equal(liveCfg.guards.todo, false)
+  assert.equal(liveCfg.budgets.todoIntervalSteps, 12)
 })
 
 test('missing or zero event.time falls back cleanly to step-only triggering without spurious time nudges', async () => {
