@@ -98,3 +98,14 @@ node bin/calibrate.js --dir ~/.dsh/sessions --json --fail-on-hit
 ## Configuration
 
 See [cordis.patch.yml](./cordis.patch.yml) for the complete default configuration block (`observeOnly`, `trimMode`, `guards.*`, and `budgets.*`).
+
+## Known Deviations
+
+### `eaten-call` stall recovery uses prose steer instead of a synthetic failed tool result
+
+- **Design requirement:** When a model emits tool-call markup inside text or reasoning instead of the structured tool-calling channel, the spec recommends adding a fabricated failed tool result rather than relying on a prose steer alone, because the model otherwise assumes the call executed.
+- **Current behavior:** [lib/turn-guard.js](./lib/turn-guard.js) trims the stranded markup (when `trimMode: 'projection'`) and delivers a prose steer (`STALL_EATEN_CALL_TEXT` in [lib/prompts.js](./lib/prompts.js)) instructing the model to re-emit the call through the structured tool-calling channel. No synthetic `tool/result` event is appended.
+- **Why a standalone `tool/result` is not appended:** `@deepseek-ai/dsh-llm-pi-ai` serializes every `role: 'tool'` session message directly as a wire `toolResult` (`role: 'tool'`). OpenAI-compatible and DeepSeek `openai-completions` endpoints reject an orphan `role: 'tool'` message whose `tool_call_id` has no matching `tool_calls` entry in the preceding assistant message with HTTP 400.
+- **Safe way to close the gap:** If prose recovery proves insufficient in practice, close it by pairing two changes atomically:
+  1. Extend `plugin:dsh-guards/trim` in [lib/projection.js](./lib/projection.js) to project a matching synthetic `tool-call` block (with a deterministic `callId` such as `eaten-<seq>`) onto the preceding `assistant/message` while keeping raw disk history unchanged.
+  2. Append the matching `tool/result` event (`{ turn, step, message: createToolResultMessage({ callId, content: [{ type: 'text', text: STALL_EATEN_CALL_TEXT }], isError: true }) }`, `surfaceOp: 'append'`) so every `openai-completions` provider sees a structurally valid `tool_calls` → `role: 'tool'` pair (and falls back cleanly if `dsh-guards` is unloaded).
