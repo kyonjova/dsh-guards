@@ -10,8 +10,10 @@ Install into the `web` profile:
 
 ```sh
 dsh plugin --profile web add "file:$(pwd)"
-systemctl --user restart dsh-web.service
 ```
+
+Restart the running `dsh` web process after installing so the new plugin code
+and configuration load.
 
 To install across all local profiles (`web`, `dsh-tui`, `acp`, `headless`):
 
@@ -19,14 +21,13 @@ To install across all local profiles (`web`, `dsh-tui`, `acp`, `headless`):
 for p in web dsh-tui acp headless; do
   dsh plugin --profile "$p" add "file:$(pwd)"
 done
-systemctl --user restart dsh-web.service
 ```
 
 `file:` dependencies are copied into each profile's `node_modules`, not
 symlinked. Re-run the loop above after every code change to refresh the
-installed copies, then restart the running process for each profile (`web` via
-`systemctl --user restart dsh-web.service`; restart `dsh-tui`, `acp`, or
-`headless` when those processes next start).
+installed copies, then restart the running process for each profile (`web`
+when your `dsh` web process restarts; restart `dsh-tui`, `acp`, or `headless`
+when those processes next start).
 
 ### Recommended active configuration (all profiles)
 
@@ -54,17 +55,15 @@ This enables loop, stall, stop, reasoning, action, and todo guards with projecti
 request trimming while preserving raw stored transcripts. Apply the same block
 to `web`, `dsh-tui`, `acp`, and `headless` so every profile uses the same
 active policy; each profile's patch layer overrides the bundle defaults
-independently. Restart the profile's process after editing (for `web`:
-`systemctl --user restart dsh-web.service`), or use `/guards` in a session for
-temporary per-session overrides.
+independently. Restart the profile's process after editing, or use `/guards`
+in a session for temporary per-session overrides.
 
 ### Uninstall / Rollback
 
-Remove from the `web` profile and restart `dsh-web.service`:
+Remove from the `web` profile and restart the running `dsh` web process:
 
 ```sh
 dsh plugin --profile web remove dsh-guards
-systemctl --user restart dsh-web.service
 ```
 
 Or remove from all local profiles:
@@ -73,7 +72,6 @@ Or remove from all local profiles:
 for p in web dsh-tui acp headless; do
   dsh plugin --profile "$p" remove dsh-guards
 done
-systemctl --user restart dsh-web.service
 ```
 
 Existing session logs remain readable after uninstalling because `plugin:dsh-guards/*` records are stored with `ignorable: true`.

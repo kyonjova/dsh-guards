@@ -34,7 +34,7 @@ test('exempt polling and wait tools (including real DSH job/wait/question tools)
   assert.equal(isExemptPollingCall('wait_agent', { id: 'a1' }), true)
   assert.equal(isExemptPollingCall('ask_user_question', { question: 'ok?' }), true)
   assert.equal(isExemptPollingCall('create_goal', { objective: 'ship' }), true)
-  assert.equal(isExemptPollingCall('bash', { command: 'systemctl --user status dsh-web.service' }), true)
+  assert.equal(isExemptPollingCall('bash', { command: 'systemctl --user status example.service' }), true)
   assert.equal(isExemptPollingCall('bash', { command: 'sleep 5' }), true)
   assert.equal(isExemptPollingCall('bash', { command: 'nvidia-smi' }), true)
 
@@ -52,7 +52,7 @@ test('exempt polling and wait tools (including real DSH job/wait/question tools)
     assert.equal(
       tracker.record({
         toolName: 'bash',
-        args: { command: 'systemctl --user status dsh-web.service' },
+        args: { command: 'systemctl --user status example.service' },
         resultText: 'active (running)',
       }),
       null,
