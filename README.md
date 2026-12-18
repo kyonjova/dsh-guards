@@ -6,14 +6,25 @@ Loop, stall, stop, reasoning-runaway, and no-finish runtime guards for DeepSeek 
 
 ### Install
 
-Install the published package into the `web` profile:
+Install the prebuilt GitHub release tarball into the `web` profile (no npm
+account required):
 
 ```sh
-dsh plugin --profile web add dsh-guards
+dsh plugin --profile web add https://github.com/kyonjova/dsh-guards/releases/download/v0.2.1/dsh-guards-0.2.1.tgz
 ```
 
 Restart the running `dsh` web process after installing so the new plugin code
-and configuration load.
+and configuration load. Replace `v0.2.1` / `dsh-guards-0.2.1.tgz` with the
+versioned asset URL from a newer GitHub release when upgrading.
+
+To install across all local profiles (`web`, `dsh-tui`, `acp`, `headless`):
+
+```sh
+TARBALL=https://github.com/kyonjova/dsh-guards/releases/download/v0.2.1/dsh-guards-0.2.1.tgz
+for p in web dsh-tui acp headless; do
+  dsh plugin --profile "$p" add "$TARBALL"
+done
+```
 
 To install directly from a local checkout instead:
 
@@ -21,19 +32,27 @@ To install directly from a local checkout instead:
 dsh plugin --profile web add "file:$(pwd)"
 ```
 
-To install across all local profiles (`web`, `dsh-tui`, `acp`, `headless`):
+Or across all local profiles from a checkout:
 
 ```sh
 for p in web dsh-tui acp headless; do
-  dsh plugin --profile "$p" add dsh-guards
+  dsh plugin --profile "$p" add "file:$(pwd)"
 done
+```
+
+Once the package is published to npm, the registry form is:
+
+```sh
+dsh plugin --profile web add dsh-guards
 ```
 
 For local-checkout installs, `file:` dependencies are copied into each
 profile's `node_modules`, not symlinked. Re-run the install after every code
 change to refresh the installed copies, then restart the running process for
 each profile (`web` when your `dsh` web process restarts; restart `dsh-tui`,
-`acp`, or `headless` when those processes next start).
+`acp`, or `headless` when those processes next start). Tarball installs are
+also copied per profile; point the install command at a newer release tarball
+to upgrade.
 
 ### Recommended active configuration (all profiles)
 

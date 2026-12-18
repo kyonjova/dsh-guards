@@ -1,6 +1,6 @@
 {
   "name": "dsh-guards",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Loop, stall, stop, reasoning-runaway, and no-finish runtime guards for DeepSeek Harness (DSH).",
   "type": "module",
   "main": "lib/index.js",
