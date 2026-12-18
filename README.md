@@ -1,6 +1,6 @@
 # `dsh-guards`
 
-Loop, stall, stop, and no-finish runtime guards for DeepSeek Harness (`@deepseek-ai/dsh` `>=0.2.2-rc.5 <0.4.0-0`).
+Loop, stall, stop, reasoning-runaway, and no-finish runtime guards for DeepSeek Harness (`@deepseek-ai/dsh` `>=0.2.2-rc.5 <0.4.0-0`).
 
 ## Installation & Rollback
 
@@ -45,11 +45,12 @@ deployment, enable active intervention in each profile's
       loop: true
       stall: true
       stop: true
+      reasoning: true
       action: true
       todo: true
 ```
 
-This enables loop, stall, stop, action, and todo guards with projection-based
+This enables loop, stall, stop, reasoning, action, and todo guards with projection-based
 request trimming while preserving raw stored transcripts. Apply the same block
 to `web`, `dsh-tui`, `acp`, and `headless` so every profile uses the same
 active policy; each profile's patch layer overrides the bundle defaults
@@ -79,11 +80,12 @@ Existing session logs remain readable after uninstalling because `plugin:dsh-gua
 
 ## Scope
 
-`dsh-guards` installs five coordinated guards and one stream-liveness safeguard around DSH's event-sourced agent loop without duplicating protections DSH adapters already ship (`streamIdleTimeoutMs` 5-minute idle timeout and `EMPTY_RESPONSE` empty-block retry):
+`dsh-guards` installs six coordinated guards and one stream-liveness safeguard around DSH's event-sourced agent loop without duplicating protections DSH adapters already ship (`streamIdleTimeoutMs` 5-minute idle timeout and `EMPTY_RESPONSE` empty-block retry):
 
 | Guard | Hook Point | Purpose |
 |---|---|---|
 | **Loop guard** | `llm/stream` + `agent/turn-stopping` | Detects 10 repetition/thrash signatures independently across `text`, `reasoning`, and per-tool-call JSON deltas with false-positive gates (code fences, blockquotes, >90% whitespace, multi-line ASCII art, concrete technical anchors). |
+| **Reasoning guard** | `llm/stream` + `agent/turn-stopping` | Bounds coherent reasoning per step by estimated tokens (`ceil(chars / 4)`) and optional wall-clock time. Emits `reasoning-runaway` in observe-only mode; in active mode cuts the stream, steers toward a concrete tool call or concise answer, and in projection mode drops the runaway reasoning from the next model request while preserving raw history. Resets per step/tool progress; compaction summaries are exempt. |
 | **No-finish reconcile** | `llm/stream` + `agent/request-error` | Converts provider streams that drain without a terminal `finish` chunk into retryable `STREAM_NO_FINISH` failures with a bounded retry budget. |
 | **Stall guard** | `agent/turn-stopping` | Classifies premature `stop` completions: stranded tool-call markup (`eaten-call`), stray closing tags (`stray-closer`), echoed harness markers (`marker-echo`), reasoning-only stops (`silent`), trailing colons (`colon`), and unexecuted intent (`intent-without-action`). |
 | **Stop guard** | `agent/turn-stopping` | Gates clean stops against `dsh-tool-todo` (`todo/write`) open items with a progress-reset continuation budget and closeout turns. Backs off automatically when an active `ctx.goals` objective is armed. |
@@ -92,7 +94,8 @@ Existing session logs remain readable after uninstalling because `plugin:dsh-gua
 
 ## Defaults & Compatibility
 
-- **`observeOnly: true` (default):** Interventional guards (`loop`, `stall`, `stop`, `action`) run and log `plugin:dsh-guards/event` records without cutting streams, steering, or compacting. Switch globally in `cordis.patch.yml` or per-session via `/guards observe off`. The advisory `todo` nudge is controlled independently by `guards.todo` (default `true`) and still injects reminders while `observeOnly: true`.
+- **`observeOnly: true` (default):** Interventional guards (`loop`, `stall`, `stop`, `reasoning`, `action`) run and log `plugin:dsh-guards/event` records without cutting streams, steering, or compacting. Switch globally in `cordis.patch.yml` or per-session via `/guards observe off`. The advisory `todo` nudge is controlled independently by `guards.todo` (default `true`) and still injects reminders while `observeOnly: true`.
+- **Reasoning budget (default enabled):** `guards.reasoning: true`, `budgets.reasoningBudgetTokens: 16000` (~64k chars at the documented `ceil(chars / 4)` estimate), `budgets.reasoningTimeBudgetMs: 180000` (0 disables the time trigger), and `budgets.reasoningHaltFire: 9`. The reasoning budget shares compaction rounds with loop/stall escalation and counts are reset on compaction. `/guards disable reasoning` disables it per session.
 - **`trimMode: 'bounded-cut'` (default) and `'projection'` (opt-in):**
   - `bounded-cut` cuts looping streams cleanly without writing projection records.
   - `projection` appends `ignorable: true` `plugin:dsh-guards/trim` records interpreted via `ctx.sessions.registerMessageProjection()` to slice `trim_at` prefixes on loop/stall hits and run second-strike reasoning ramp repair across the current turn while keeping raw stored messages intact and remaining restorable even if `dsh-guards` is unloaded.
@@ -106,8 +109,8 @@ When `ctx.commands` is composed:
 /guards                         # show current mode, toggles, turn counters, and last event
 /guards observe on|off          # switch between observe-only and active intervention
 /guards trim bounded-cut|projection
-/guards enable loop|stall|stop|action|todo|all
-/guards disable loop|stall|stop|action|todo|all
+/guards enable loop|stall|stop|reasoning|action|todo|all
+/guards disable loop|stall|stop|reasoning|action|todo|all
 ```
 
 In the `web` profile (`dsh-web-app`), [lib/client.js](./lib/client.js) registers:

@@ -14,8 +14,10 @@ import {
 import { createStreamGuardHandler, STREAM_NO_FINISH_CODE } from '../lib/stream-guard.js'
 import { createTurnGuardHandlers } from '../lib/turn-guard.js'
 
-function createMockHarness(rawConfig = {}) {
+function createMockHarness(rawConfig = {}, harnessOptions = {}) {
   const config = resolveConfig(rawConfig)
+  const isLoopRequest = harnessOptions.isAgentLoopRequest ?? (() => true)
+  const nowFn = harnessOptions.nowFn
   let projState = createInitialProjectionState()
   const pluginRecords = []
   const steers = []
@@ -59,8 +61,9 @@ function createMockHarness(rawConfig = {}) {
     getAgent: () => agent,
     getProjectionState: () => projState,
     getTurnState,
-    isAgentLoopRequest: () => true,
+    isAgentLoopRequest: isLoopRequest,
     appendPluginRecord,
+    nowFn,
   })
 
   const turnHandlers = createTurnGuardHandlers({
@@ -78,6 +81,7 @@ function createMockHarness(rawConfig = {}) {
     createUserMessage: (input) => ({ role: 'user', id: `msg-${steers.length + 1}`, ...input }),
     appendPluginRecord,
     delayFn: async () => true,
+    nowFn,
   })
 
   const command = createGuardsCommandDefinition({
@@ -114,6 +118,25 @@ function createMockHarness(rawConfig = {}) {
 async function collect(iterable) {
   const out = []
   for await (const item of iterable) out.push(item)
+  return out
+}
+
+function reasoningChunks(count, chunkSize = 128) {
+  const words = [
+    'analysis', 'configuration', 'deployment', 'verification', 'telemetry', 'runtime',
+    'schema', 'session', 'module', 'handler', 'queue', 'parser', 'network', 'storage',
+    'policy', 'budget', 'state', 'history', 'protocol', 'request',
+  ]
+  const out = []
+  for (let i = 0; i < count; i++) {
+    let text = `Consideration ${i}: `
+    let j = i * 5 + 1
+    while (text.length < chunkSize) {
+      text += `${words[(j * 7 + i) % words.length]}_${j} `
+      j += 1
+    }
+    out.push(text.slice(0, chunkSize))
+  }
   return out
 }
 
@@ -553,4 +576,355 @@ test('R3-3 regression: rejecting pre-step handler does not charge loop budget or
   assert.equal(ts.totalLoopFires, 0)
   assert.equal(ts.lastActedStep, -1)
   assert.ok(ts.pendingLoopHit)
+})
+
+test('observeOnly reasoning guard logs one reasoning-runaway event without cutting stream', async () => {
+  const h = createMockHarness({
+    observeOnly: true,
+    guards: { loop: false, reasoning: true },
+    budgets: { reasoningBudgetTokens: 256, reasoningTimeBudgetMs: 0 },
+  })
+  h.emitSessionEvent('turn/start', { turn: 1 })
+  h.emitSessionEvent('step/start', { turn: 1, step: 1 })
+
+  const deltas = reasoningChunks(10, 128)
+  async function* upstream() {
+    for (const text of deltas) yield { type: 'reasoning-delta', index: 0, text }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+  const chunks = await collect(h.streamHandler({}, () => upstream()))
+  assert.equal(chunks.filter((c) => c.type === 'reasoning-delta').length, 10)
+  assert.equal(chunks[chunks.length - 1].type, 'finish')
+  assert.equal(h.steers.length, 0)
+
+  const events = h.pluginRecords.filter(
+    (r) => r.type === EVENT_RECORD_TYPE && r.data.guard === 'reasoning',
+  )
+  assert.equal(events.length, 1)
+  assert.equal(events[0].data.signature, 'reasoning-runaway')
+  assert.equal(events[0].data.channel, 'reasoning')
+  assert.equal(events[0].data.action, 'observe')
+  assert.equal(events[0].data.trigger, 'tokens')
+  assert.ok(events[0].data.tokenEstimate >= 256)
+})
+
+test('active reasoning guard cuts stream, steers once, and drops reasoning in projection mode', async () => {
+  const h = createMockHarness({
+    observeOnly: false,
+    trimMode: 'projection',
+    guards: { loop: false, reasoning: true },
+    budgets: { reasoningBudgetTokens: 256, reasoningTimeBudgetMs: 0 },
+  })
+  h.emitSessionEvent('turn/start', { turn: 1 })
+  h.emitSessionEvent('step/start', { turn: 1, step: 1 })
+
+  const deltas = reasoningChunks(10, 128)
+  async function* upstream() {
+    for (const text of deltas) yield { type: 'reasoning-delta', index: 0, text }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+  const chunks = await collect(h.streamHandler({}, () => upstream()))
+  const emittedReasoning = chunks
+    .filter((c) => c.type === 'reasoning-delta')
+    .map((c) => c.text)
+  assert.ok(emittedReasoning.length < deltas.length)
+  const finish = chunks[chunks.length - 1]
+  assert.equal(finish.type, 'finish')
+  assert.equal(finish.reason.kind, 'stop')
+  assert.equal(h.getTurnState().pendingLoopHit.guard, 'reasoning')
+  assert.equal(h.getTurnState().pendingLoopHit.channel, 'reasoning')
+
+  const msgEv = h.emitSessionEvent('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: {
+      role: 'assistant',
+      content: [{ type: 'reasoning', text: emittedReasoning.join('') }],
+    },
+    stream: [{ chunk: finish }],
+  })
+  await h.turnHandlers.onTurnStopping({
+    agent: h.agent,
+    turn: 1,
+    signal: new AbortController().signal,
+  })
+
+  assert.equal(h.steers.length, 1)
+  assert.match(h.steers[0].content[0].text, /reasoning exceeded the per-step budget/i)
+  const steerEv = h.pluginRecords.find(
+    (r) => r.type === EVENT_RECORD_TYPE && r.data.guard === 'reasoning' && r.data.action === 'steer',
+  )
+  assert.ok(steerEv)
+  const trim = h.pluginRecords.find((r) => r.type === TRIM_RECORD_TYPE)
+  assert.ok(trim)
+  assert.deepEqual(trim.data.targets, [{ seq: msgEv.seq, op: 'drop-reasoning' }])
+})
+
+test('bounded-cut reasoning guard steers without writing projection records', async () => {
+  const h = createMockHarness({
+    observeOnly: false,
+    trimMode: 'bounded-cut',
+    guards: { loop: false, reasoning: true },
+    budgets: { reasoningBudgetTokens: 256, reasoningTimeBudgetMs: 0 },
+  })
+  h.emitSessionEvent('turn/start', { turn: 1 })
+  h.emitSessionEvent('step/start', { turn: 1, step: 1 })
+
+  const deltas = reasoningChunks(9, 128)
+  async function* upstream() {
+    for (const text of deltas) yield { type: 'reasoning-delta', index: 0, text }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+  const chunks = await collect(h.streamHandler({}, () => upstream()))
+  const finish = chunks[chunks.length - 1]
+  h.emitSessionEvent('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: {
+      role: 'assistant',
+      content: [
+        {
+          type: 'reasoning',
+          text: chunks
+            .filter((c) => c.type === 'reasoning-delta')
+            .map((c) => c.text)
+            .join(''),
+        },
+      ],
+    },
+    stream: [{ chunk: finish }],
+  })
+  await h.turnHandlers.onTurnStopping({
+    agent: h.agent,
+    turn: 1,
+    signal: new AbortController().signal,
+  })
+
+  assert.equal(h.steers.length, 1)
+  assert.equal(h.pluginRecords.filter((r) => r.type === TRIM_RECORD_TYPE).length, 0)
+  assert.ok(
+    h.pluginRecords.some(
+      (r) => r.type === EVENT_RECORD_TYPE && r.data.guard === 'reasoning' && r.data.action === 'steer',
+    ),
+  )
+})
+
+test('disabled reasoning guard has no detection, cut, or steer side effects', async () => {
+  const h = createMockHarness({
+    observeOnly: false,
+    guards: { loop: false, reasoning: false },
+    budgets: { reasoningBudgetTokens: 256, reasoningTimeBudgetMs: 0 },
+  })
+  h.emitSessionEvent('turn/start', { turn: 1 })
+  h.emitSessionEvent('step/start', { turn: 1, step: 1 })
+
+  const deltas = reasoningChunks(12, 128)
+  async function* upstream() {
+    for (const text of deltas) yield { type: 'reasoning-delta', index: 0, text }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+  const chunks = await collect(h.streamHandler({}, () => upstream()))
+  assert.equal(chunks.filter((c) => c.type === 'reasoning-delta').length, 12)
+  assert.equal(h.getTurnState().pendingLoopHit, null)
+  assert.equal(
+    h.pluginRecords.filter((r) => r.data?.guard === 'reasoning').length,
+    0,
+  )
+})
+
+test('reasoning wall-clock budget triggers via injected clock', async () => {
+  let now = 1000
+  const h = createMockHarness(
+    {
+      observeOnly: true,
+      guards: { loop: false, reasoning: true },
+      budgets: { reasoningBudgetTokens: 16000, reasoningTimeBudgetMs: 1000 },
+    },
+    { nowFn: () => now },
+  )
+  h.emitSessionEvent('turn/start', { turn: 1 })
+  h.emitSessionEvent('step/start', { turn: 1, step: 1 })
+
+  async function* slowReasoning() {
+    now += 600
+    yield { type: 'reasoning-delta', index: 0, text: 'First distinct consideration.' }
+    now += 600
+    yield { type: 'reasoning-delta', index: 0, text: 'Second distinct consideration.' }
+    now += 600
+    yield { type: 'reasoning-delta', index: 0, text: 'Third distinct consideration.' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+  const chunks = await collect(h.streamHandler({}, () => slowReasoning()))
+  assert.equal(chunks.filter((c) => c.type === 'reasoning-delta').length, 3)
+  const event = h.pluginRecords.find(
+    (r) => r.type === EVENT_RECORD_TYPE && r.data.guard === 'reasoning',
+  )
+  assert.ok(event)
+  assert.equal(event.data.trigger, 'time')
+  assert.match(event.data.detail, /wall-clock budget exceeded/)
+})
+
+test('compaction-summary generation is exempt from the reasoning budget guard', async () => {
+  const h = createMockHarness(
+    {
+      observeOnly: false,
+      guards: { loop: true, reasoning: true },
+      budgets: { reasoningBudgetTokens: 256, reasoningTimeBudgetMs: 0 },
+    },
+    { isAgentLoopRequest: () => false },
+  )
+  h.emitSessionEvent('turn/start', { turn: 1 })
+  h.emitSessionEvent('step/start', { turn: 1, step: 1 })
+  await h.turnHandlers.onPreStep(
+    { agent: h.agent, turn: 1, signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages: [] }),
+  )
+  h.getTurnState().isCompacting = true
+
+  const lines = Array.from(
+    { length: 16 },
+    (_, i) => `Inspect module_${i} at /repo/src/file_${i}.js and compare value ${i * 137} against baseline_${i}.`,
+  )
+  const payload = lines.join('\n')
+  async function* summaryStream() {
+    for (let i = 0; i < payload.length; i += 128) {
+      yield { type: 'reasoning-delta', index: 0, text: payload.slice(i, i + 128) }
+    }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+  const chunks = await collect(h.streamHandler({}, () => summaryStream()))
+  assert.equal(
+    chunks.filter((c) => c.type === 'reasoning-delta').length,
+    Math.ceil(payload.length / 128),
+  )
+  assert.equal(h.getTurnState().pendingLoopHit, null)
+  assert.equal(h.pluginRecords.filter((r) => r.data?.guard === 'reasoning').length, 0)
+})
+
+test('reasoning budget resets per step on new steps and tool progress', async () => {
+  const h = createMockHarness({
+    observeOnly: true,
+    guards: { loop: false, reasoning: true },
+    budgets: { reasoningBudgetTokens: 256, reasoningTimeBudgetMs: 0 },
+  })
+  h.emitSessionEvent('turn/start', { turn: 1 })
+
+  async function runStep(step, deltaCount) {
+    h.emitSessionEvent('step/start', { turn: 1, step })
+    const deltas = reasoningChunks(deltaCount, 128)
+    async function* upstream() {
+      for (const text of deltas) yield { type: 'reasoning-delta', index: 0, text }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }
+    await collect(h.streamHandler({}, () => upstream()))
+    h.emitSessionEvent('assistant/message', {
+      turn: 1,
+      step,
+      message: { role: 'assistant', content: [{ type: 'reasoning', text: deltas.join('') }] },
+      stream: [{ chunk: { type: 'finish', reason: { kind: 'stop' } } }],
+    })
+    h.emitSessionEvent('tool/result', { turn: 1, step, id: `c${step}`, content: [] })
+  }
+
+  // 7 * 128 = 896 chars (~224 tokens) stays under budget in each step even though
+  // two steps combined would exceed it if the budget carried across steps.
+  await runStep(1, 7)
+  await runStep(2, 7)
+  assert.equal(h.pluginRecords.filter((r) => r.data?.guard === 'reasoning').length, 0)
+
+  await runStep(3, 9)
+  assert.equal(
+    h.pluginRecords.filter((r) => r.data?.guard === 'reasoning' && r.data.action === 'observe').length,
+    1,
+  )
+})
+
+test('reasoning guard escalates steer -> compact -> steer -> halt on fire budget', async () => {
+  const h = createMockHarness({
+    observeOnly: false,
+    trimMode: 'bounded-cut',
+    guards: { loop: false, reasoning: true },
+    budgets: {
+      reasoningBudgetTokens: 256,
+      reasoningTimeBudgetMs: 0,
+      firesPerCompaction: 2,
+      maxCompactionRounds: 1,
+      reasoningHaltFire: 4,
+    },
+  })
+  h.emitSessionEvent('turn/start', { turn: 1 })
+
+  for (let step = 1; step <= 4; step++) {
+    h.emitSessionEvent('step/start', { turn: 1, step })
+    const deltas = reasoningChunks(10, 128)
+    async function* upstream() {
+      for (const text of deltas) yield { type: 'reasoning-delta', index: 0, text }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }
+    const chunks = await collect(h.streamHandler({}, () => upstream()))
+    const finish = chunks[chunks.length - 1]
+    h.emitSessionEvent('assistant/message', {
+      turn: 1,
+      step,
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'reasoning',
+            text: chunks
+              .filter((c) => c.type === 'reasoning-delta')
+              .map((c) => c.text)
+              .join(''),
+          },
+        ],
+      },
+      stream: [{ chunk: finish }],
+    })
+    await h.turnHandlers.onTurnStopping({
+      agent: h.agent,
+      turn: 1,
+      signal: new AbortController().signal,
+    })
+  }
+
+  const ts = h.getTurnState()
+  assert.equal(ts.totalReasoningFires, 4)
+  assert.equal(ts.halted, true)
+  assert.equal(h.getCompactionCalls(), 1)
+  assert.equal(h.steers.length, 3)
+  const actions = h.pluginRecords
+    .filter((r) => r.type === EVENT_RECORD_TYPE && r.data.guard === 'reasoning')
+    .map((r) => r.data.action)
+  assert.deepEqual(actions, ['steer', 'compact', 'steer', 'halt'])
+})
+
+test('reasoning guard config validates budgets and /guards toggles reasoning', () => {
+  const defaults = resolveConfig({})
+  assert.equal(defaults.guards.reasoning, true)
+  assert.equal(defaults.budgets.reasoningBudgetTokens, 16000)
+  assert.equal(defaults.budgets.reasoningTimeBudgetMs, 180000)
+  assert.equal(defaults.budgets.reasoningHaltFire, 9)
+
+  assert.throws(
+    () => resolveConfig({ budgets: { reasoningBudgetTokens: 255 } }),
+    /expected integer >= 256/,
+  )
+  assert.equal(
+    resolveConfig({ budgets: { reasoningTimeBudgetMs: 0 } }).budgets.reasoningTimeBudgetMs,
+    0,
+  )
+
+  const h = createMockHarness({ observeOnly: true })
+  const dis = h.command.handler({ agent: h.agent, rawInput: 'disable reasoning' })
+  assert.equal(dis.kind, 'success')
+  assert.equal(h.getProjState().configOverrides.reasoning, false)
+  const status = h.command.handler({ agent: h.agent, rawInput: 'status' })
+  assert.equal(status.kind, 'success')
+  assert.match(status.text, /reasoning=false/)
+
+  const en = h.command.handler({ agent: h.agent, rawInput: 'enable all' })
+  assert.equal(en.kind, 'success')
+  assert.equal(h.getProjState().configOverrides.reasoning, true)
+  const status2 = h.command.handler({ agent: h.agent, rawInput: 'status' })
+  assert.match(status2.text, /reasoning=true/)
 })

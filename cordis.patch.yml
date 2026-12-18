@@ -12,6 +12,7 @@
           loop: true
           stall: true
           stop: true
+          reasoning: true
           action: false
           todo: true
         budgets:
@@ -19,6 +20,9 @@
           firesPerCompaction: 3
           loopHaltFire: 9
           stallHaltFire: 9
+          reasoningHaltFire: 9
+          reasoningBudgetTokens: 16000
+          reasoningTimeBudgetMs: 180000
           stopBaseCap: 10
           stopMaxResets: 10
           stopAbsoluteCap: 110

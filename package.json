@@ -10,6 +10,7 @@
     "./config": "./lib/config.js",
     "./state": "./lib/state.js",
     "./detectors/loop": "./lib/detectors/loop.js",
+    "./detectors/reasoning": "./lib/detectors/reasoning.js",
     "./detectors/stall": "./lib/detectors/stall.js",
     "./detectors/stop": "./lib/detectors/stop.js",
     "./detectors/action": "./lib/detectors/action.js",

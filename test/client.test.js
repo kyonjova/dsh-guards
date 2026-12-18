@@ -99,7 +99,7 @@ test('client.js registers header control and turnTail banner slots and executes 
   const guardsView = {
     observeOnly: true,
     trimMode: 'bounded-cut',
-    enabled: { loop: true, stall: true, stop: true, action: false, todo: true },
+    enabled: { loop: true, stall: true, stop: true, reasoning: true, action: false, todo: true },
     lastEvent: {
       guard: 'loop',
       signature: 'verbatim-tail-repeat',
@@ -156,6 +156,7 @@ test('guards projection wire view memoizes reference across unrelated events and
   def.wire.viewSchema.parse(v1)
   assert.equal(v1.observeOnly, true)
   assert.equal(v1.trimMode, 'bounded-cut')
+  assert.equal(v1.enabled.reasoning, true)
 
   // Unrelated event (user/message) must preserve exact wire view reference.
   state = foldGuardsSessionEvent(state, {
@@ -202,6 +203,7 @@ test('guards projection wire view stays Object.is-stable when concurrent session
   const viewB1 = def.wire.view(stateB)
   assert.equal(viewA1.observeOnly, false)
   assert.equal(viewB1.observeOnly, true)
+  assert.equal(viewA1.enabled.reasoning, true)
 
   // Session A folds an unrelated event after Session B rendered; Object.is identity must hold!
   stateA = foldGuardsSessionEvent(stateA, {
@@ -225,24 +227,28 @@ test('plugins.row.config GuardsConfigPage computes minimal set/unset mutation op
 
   assert.equal(
     GuardsConfigPage({ view: 'summary' }),
-    'Configure global defaults for loop, stall, stop, action, and todo-nudge guards.',
+    'Configure global defaults for loop, stall, stop, reasoning, action, and todo-nudge guards.',
   )
 
   const accepted = normalizeConfigSnapshot({
     observeOnly: true,
     trimMode: 'bounded-cut',
-    guards: { loop: true, stall: true, stop: true, action: false, todo: true },
+    guards: { loop: true, stall: true, stop: true, reasoning: true, action: false, todo: true },
     budgets: { todoIntervalSteps: 8, todoIntervalMinutes: 5, todoMaxReminderChars: 8192 },
   })
+  assert.equal(accepted.guards.reasoning, true)
+  assert.equal(accepted.budgets.reasoningBudgetTokens, '16000')
+  assert.equal(accepted.budgets.reasoningTimeBudgetMs, '180000')
+  assert.equal(accepted.budgets.reasoningHaltFire, '9')
 
   // No changes -> zero ops, zero errors.
   assert.deepEqual(JSON.parse(JSON.stringify(computeMutationOps(accepted, accepted))), { ops: [], errors: {} })
 
-  // Editing observeOnly, guards.todo, and budgets.todoIntervalSteps emits minimal nested set ops.
+  // Editing observeOnly, guards.todo/reasoning, and budgets.todoIntervalSteps emits minimal nested set ops.
   const edited = {
     ...accepted,
     observeOnly: false,
-    guards: { ...accepted.guards, todo: false },
+    guards: { ...accepted.guards, todo: false, reasoning: false },
     budgets: { ...accepted.budgets, todoIntervalSteps: '12' },
   }
   const { ops, errors } = JSON.parse(JSON.stringify(computeMutationOps(edited, accepted)))
@@ -250,6 +256,7 @@ test('plugins.row.config GuardsConfigPage computes minimal set/unset mutation op
   assert.deepEqual(ops, [
     { op: 'set', path: ['observeOnly'], value: false },
     { op: 'set', path: ['guards', 'todo'], value: false },
+    { op: 'set', path: ['guards', 'reasoning'], value: false },
     { op: 'set', path: ['budgets', 'todoIntervalSteps'], value: 12 },
   ])
 
@@ -260,13 +267,18 @@ test('plugins.row.config GuardsConfigPage computes minimal set/unset mutation op
   }
   const badRes = computeMutationOps(bad, accepted)
   assert.ok(badRes.errors.todoMaxReminderChars)
+  const badReasoning = computeMutationOps(
+    { ...accepted, budgets: { ...accepted.budgets, reasoningBudgetTokens: '100' } },
+    accepted,
+  )
+  assert.ok(badReasoning.errors.reasoningBudgetTokens)
 
   // Reset emits unset ops only for overridden paths present in user layer.
   const resetOps = JSON.parse(
     JSON.stringify(
       computeResetOps({
         observeOnly: false,
-        guards: { todo: false },
+        guards: { todo: false, reasoning: false },
         budgets: { todoIntervalSteps: 12 },
       }),
     ),
@@ -274,6 +286,7 @@ test('plugins.row.config GuardsConfigPage computes minimal set/unset mutation op
   assert.deepEqual(resetOps, [
     { op: 'unset', path: ['observeOnly'] },
     { op: 'unset', path: ['guards', 'todo'] },
+    { op: 'unset', path: ['guards', 'reasoning'] },
     { op: 'unset', path: ['budgets', 'todoIntervalSteps'] },
   ])
 })
