@@ -902,7 +902,7 @@ test('reasoning guard config validates budgets and /guards toggles reasoning', (
   const defaults = resolveConfig({})
   assert.equal(defaults.guards.reasoning, true)
   assert.equal(defaults.budgets.reasoningBudgetTokens, 16000)
-  assert.equal(defaults.budgets.reasoningTimeBudgetMs, 180000)
+  assert.equal(defaults.budgets.reasoningTimeBudgetMs, 600000)
   assert.equal(defaults.budgets.reasoningHaltFire, 9)
 
   assert.throws(

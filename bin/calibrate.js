@@ -15,18 +15,23 @@ import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { createTurnActionTracker } from '../lib/detectors/action.js'
 import { createStreamLoopDetectors } from '../lib/detectors/loop.js'
+import { createReasoningBudgetDetector, estimateReasoningTokens } from '../lib/detectors/reasoning.js'
 import { classifyStall } from '../lib/detectors/stall.js'
+import { DEFAULT_CONFIG } from '../lib/config.js'
 import { extractAssistantFinishKind, extractBlockText } from '../lib/state.js'
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = {
     dir: path.join(os.homedir(), '.dsh', 'sessions'),
     limit: Infinity,
     show: 25,
     json: false,
     failOnHit: false,
+    reasoningBudgetTokens: DEFAULT_CONFIG.budgets.reasoningBudgetTokens,
+    reasoningTimeBudgetMs: DEFAULT_CONFIG.budgets.reasoningTimeBudgetMs,
   }
   for (let i = 2; i < argv.length; i++) {
     const arg = argv[i]
@@ -35,6 +40,17 @@ function parseArgs(argv) {
     else if (arg === '--show' && argv[i + 1]) opts.show = Number(argv[++i])
     else if (arg === '--json') opts.json = true
     else if (arg === '--fail-on-hit') opts.failOnHit = true
+    else if (arg === '--reasoning-budget-tokens' && argv[i + 1]) {
+      opts.reasoningBudgetTokens = Number(argv[++i])
+    } else if (arg === '--reasoning-time-ms' && argv[i + 1]) {
+      opts.reasoningTimeBudgetMs = Number(argv[++i])
+    }
+  }
+  if (!Number.isInteger(opts.reasoningBudgetTokens) || opts.reasoningBudgetTokens < 1) {
+    throw new Error('--reasoning-budget-tokens must be an integer >= 1')
+  }
+  if (!Number.isInteger(opts.reasoningTimeBudgetMs) || opts.reasoningTimeBudgetMs < 0) {
+    throw new Error('--reasoning-time-ms must be an integer >= 0')
   }
   return opts
 }
@@ -100,7 +116,7 @@ function sliceString(str, sliceSize = 16) {
  * Stored records use `chunk`, `text-chunks` (`texts`), `reasoning-chunks` (`texts`),
  * and `tool-call-chunks` (`args`).
  */
-function replayCompactStream(stream) {
+export function replayCompactStream(stream) {
   if (!Array.isArray(stream) || stream.length === 0) return { hit: null, sawFinish: false, replayedDeltas: 0 }
   const detectors = createStreamLoopDetectors()
   let sawFinish = false
@@ -155,7 +171,7 @@ function replayCompactStream(stream) {
  * Fallback loop check directly against assembled `assistant/message` content blocks
  * when a stored log lacks embedded stream records, feeding 16-char slices.
  */
-function replayAssembledBlocks(blocks, sliceSize = 16) {
+export function replayAssembledBlocks(blocks, sliceSize = 16) {
   if (!Array.isArray(blocks)) return null
   const detectors = createStreamLoopDetectors()
   for (let i = 0; i < blocks.length; i++) {
@@ -179,14 +195,83 @@ function replayAssembledBlocks(blocks, sliceSize = 16) {
   return null
 }
 
+/**
+ * Replay one assistant message's reasoning through the reasoning-budget detector.
+ * Uses stored stream timestamps for wall-clock replay when available; falls back
+ * to assembled reasoning blocks (token budget only) when no stream is stored.
+ */
+export function replayReasoningBudget(stream, blocks, options = {}) {
+  const budgetTokens = options.budgetTokens ?? DEFAULT_CONFIG.budgets.reasoningBudgetTokens
+  const timeBudgetMs = options.timeBudgetMs ?? DEFAULT_CONFIG.budgets.reasoningTimeBudgetMs
+  let clock = 0
+  const detector = createReasoningBudgetDetector({
+    budgetTokens,
+    timeBudgetMs,
+    nowFn: () => clock,
+  })
+  let hit = null
+  let replayedDeltas = 0
+
+  function pushDelta(text, time) {
+    if (typeof text !== 'string' || text.length === 0) return
+    if (typeof time === 'number' && Number.isFinite(time)) clock = time
+    replayedDeltas++
+    if (!hit) hit = detector.push(text)
+  }
+
+  if (Array.isArray(stream) && stream.length > 0) {
+    for (const rec of stream) {
+      if (!rec || typeof rec !== 'object') continue
+      if (rec.type === 'reasoning-chunks' && Array.isArray(rec.texts)) {
+        let t = typeof rec.time0 === 'number' && Number.isFinite(rec.time0) ? rec.time0 : clock
+        for (let i = 0; i < rec.texts.length; i++) {
+          if (i > 0 && Array.isArray(rec.dt) && typeof rec.dt[i - 1] === 'number') {
+            t += rec.dt[i - 1]
+          }
+          pushDelta(rec.texts[i], t)
+        }
+      } else if (rec.type === 'chunk' && rec.chunk?.type === 'reasoning-delta') {
+        pushDelta(rec.chunk.text, rec.time)
+      }
+    }
+    if (replayedDeltas > 0) {
+      return { hit, replayedDeltas, source: 'stream' }
+    }
+  }
+
+  const reasoning = extractBlockText(blocks, 'reasoning')
+  if (!reasoning) {
+    return { hit: null, replayedDeltas: 0, source: 'none' }
+  }
+  const fallback = createReasoningBudgetDetector({
+    budgetTokens,
+    timeBudgetMs: 0,
+    nowFn: () => 0,
+  })
+  let fallbackHit = null
+  let fallbackDeltas = 0
+  for (let off = 0; off < reasoning.length; off += 128) {
+    fallbackDeltas++
+    if (!fallbackHit) fallbackHit = fallback.push(reasoning.slice(off, off + 128))
+  }
+  return { hit: fallbackHit, replayedDeltas: fallbackDeltas, source: 'blocks' }
+}
+
 function snippet(str, maxLen = 140) {
   const clean = (str ?? '').replace(/\s+/g, ' ').trim()
   if (clean.length <= maxLen) return clean
   return '...' + clean.slice(clean.length - maxLen)
 }
 
-function main() {
-  const opts = parseArgs(process.argv)
+export function main(argv = process.argv) {
+  let opts
+  try {
+    opts = parseArgs(argv)
+  } catch (error) {
+    console.error(`dsh-guards-calibrate: ${error instanceof Error ? error.message : String(error)}`)
+    process.exitCode = 1
+    return
+  }
   const files = findSessionFiles(opts.dir).slice(0, opts.limit)
 
   const summary = {
@@ -197,8 +282,14 @@ function main() {
     toolResults: 0,
     loopHits: 0,
     stallHits: 0,
+    reasoningHits: 0,
     actionHits: 0,
     noFinishStreams: 0,
+    reasoningBudgetTokens: opts.reasoningBudgetTokens,
+    reasoningTimeBudgetMs: opts.reasoningTimeBudgetMs,
+    reasoningChars: 0,
+    reasoningTokensEstimated: 0,
+    reasoningHitTriggers: { tokens: 0, time: 0 },
     bySignature: {},
     samples: [],
   }
@@ -299,6 +390,33 @@ function main() {
       const { hit: streamHit, sawFinish, replayedDeltas } = replayCompactStream(ev.data?.stream)
       const loopHit = replayedDeltas > 0 ? streamHit : replayAssembledBlocks(blocks)
 
+      if (reasoningOut.length > 0) {
+        summary.reasoningChars += reasoningOut.length
+        summary.reasoningTokensEstimated += estimateReasoningTokens(reasoningOut.length)
+      }
+      const reasoningReplay = replayReasoningBudget(ev.data?.stream, blocks, {
+        budgetTokens: opts.reasoningBudgetTokens,
+        timeBudgetMs: opts.reasoningTimeBudgetMs,
+      })
+      if (reasoningReplay.hit) {
+        summary.reasoningHits++
+        if (reasoningReplay.hit.trigger === 'time') summary.reasoningHitTriggers.time++
+        else summary.reasoningHitTriggers.tokens++
+        bump(`reasoning/${reasoningReplay.hit.signature}`)
+        if (summary.samples.length < opts.show) {
+          summary.samples.push({
+            guard: 'reasoning',
+            signature: reasoningReplay.hit.signature,
+            channel: reasoningReplay.hit.channel,
+            sessionId,
+            turn,
+            step,
+            detail: reasoningReplay.hit.detail,
+            tail: snippet(reasoningOut),
+          })
+        }
+      }
+
       if (Array.isArray(ev.data?.stream) && ev.data.stream.length > 0 && !sawFinish && !interrupted) {
         summary.noFinishStreams++
         bump('liveness/stream-no-finish')
@@ -355,7 +473,11 @@ function main() {
 
   if (opts.json) {
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
-    if (opts.failOnHit && summary.loopHits + summary.stallHits + summary.actionHits + summary.noFinishStreams > 0) {
+    if (
+      opts.failOnHit &&
+      summary.loopHits + summary.stallHits + summary.reasoningHits + summary.actionHits + summary.noFinishStreams >
+        0
+    ) {
       process.exitCode = 1
     }
     return
@@ -367,7 +489,13 @@ function main() {
       `Assistant messages: ${summary.assistantMessages} | Tool results: ${summary.toolResults}`,
   )
   console.log(
-    `Hits: loop=${summary.loopHits}, stall=${summary.stallHits}, action=${summary.actionHits}, no-finish=${summary.noFinishStreams}`,
+    `Hits: loop=${summary.loopHits}, stall=${summary.stallHits}, reasoning=${summary.reasoningHits}, ` +
+      `action=${summary.actionHits}, no-finish=${summary.noFinishStreams}`,
+  )
+  console.log(
+    `Reasoning budget: tokens>=${opts.reasoningBudgetTokens} or time>=${opts.reasoningTimeBudgetMs}ms ` +
+      `(~${summary.reasoningTokensEstimated} est. tokens across ${summary.assistantMessages} assistant messages; ` +
+      `hits by trigger: tokens=${summary.reasoningHitTriggers.tokens}, time=${summary.reasoningHitTriggers.time})`,
   )
   const sigEntries = Object.entries(summary.bySignature).sort((a, b) => b[1] - a[1])
   if (sigEntries.length > 0) {
@@ -383,9 +511,14 @@ function main() {
       if (s.tail) console.log(`    tail: ${s.tail}`)
     }
   }
-  if (opts.failOnHit && summary.loopHits + summary.stallHits + summary.actionHits + summary.noFinishStreams > 0) {
+  if (
+    opts.failOnHit &&
+    summary.loopHits + summary.stallHits + summary.reasoningHits + summary.actionHits + summary.noFinishStreams > 0
+  ) {
     process.exitCode = 1
   }
 }
 
-main()
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  main()
+}

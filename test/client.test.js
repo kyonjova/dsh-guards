@@ -236,7 +236,7 @@ test('plugins.row.config GuardsConfigPage computes minimal set/unset mutation op
   })
   assert.equal(accepted.guards.reasoning, true)
   assert.equal(accepted.budgets.reasoningBudgetTokens, '16000')
-  assert.equal(accepted.budgets.reasoningTimeBudgetMs, '180000')
+  assert.equal(accepted.budgets.reasoningTimeBudgetMs, '600000')
   assert.equal(accepted.budgets.reasoningHaltFire, '9')
 
   // No changes -> zero ops, zero errors.

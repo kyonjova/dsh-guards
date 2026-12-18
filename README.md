@@ -95,7 +95,7 @@ Existing session logs remain readable after uninstalling because `plugin:dsh-gua
 ## Defaults & Compatibility
 
 - **`observeOnly: true` (default):** Interventional guards (`loop`, `stall`, `stop`, `reasoning`, `action`) run and log `plugin:dsh-guards/event` records without cutting streams, steering, or compacting. Switch globally in `cordis.patch.yml` or per-session via `/guards observe off`. The advisory `todo` nudge is controlled independently by `guards.todo` (default `true`) and still injects reminders while `observeOnly: true`.
-- **Reasoning budget (default enabled):** `guards.reasoning: true`, `budgets.reasoningBudgetTokens: 16000` (~64k chars at the documented `ceil(chars / 4)` estimate), `budgets.reasoningTimeBudgetMs: 180000` (0 disables the time trigger), and `budgets.reasoningHaltFire: 9`. The reasoning budget shares compaction rounds with loop/stall escalation and counts are reset on compaction. `/guards disable reasoning` disables it per session.
+- **Reasoning budget (default enabled):** `guards.reasoning: true`, `budgets.reasoningBudgetTokens: 16000` (~64k chars at the documented `ceil(chars / 4)` estimate), `budgets.reasoningTimeBudgetMs: 600000` (10 minutes; 0 disables the time trigger), and `budgets.reasoningHaltFire: 9`. The reasoning budget shares compaction rounds with loop/stall escalation and counts are reset on compaction. `/guards disable reasoning` disables it per session.
 - **`trimMode: 'bounded-cut'` (default) and `'projection'` (opt-in):**
   - `bounded-cut` cuts looping streams cleanly without writing projection records.
   - `projection` appends `ignorable: true` `plugin:dsh-guards/trim` records interpreted via `ctx.sessions.registerMessageProjection()` to slice `trim_at` prefixes on loop/stall hits and run second-strike reasoning ramp repair across the current turn while keeping raw stored messages intact and remaining restorable even if `dsh-guards` is unloaded.
@@ -131,7 +131,20 @@ Calibrate against stored DSH sessions before switching `observeOnly` to `false`:
 ```sh
 node bin/calibrate.js --dir ~/.dsh/sessions --show 25
 node bin/calibrate.js --dir ~/.dsh/sessions --json --fail-on-hit
+node bin/calibrate.js --dir ~/.dsh/sessions --reasoning-budget-tokens 12000 --reasoning-time-ms 600000
 ```
+
+Calibration replays loop, stall, and reasoning-budget detectors over stored
+session streams. The reasoning replay uses the stored timing metadata when
+available, falls back to token-only estimation from assembled reasoning blocks,
+and reports estimated reasoning tokens plus `reasoningHits` in JSON output.
+The 10-minute wall-clock default is deliberately conservative because a shorter
+cap flags slow-but-bounded reasoning steps; use `--reasoning-time-ms` to
+evaluate tighter values against your own corpus before changing defaults.
+On a representative local corpus, the 16k estimated-token budget fired on about
+1.3% of assistant messages, while a 3-minute wall-clock cap fired on about 2.9%
+because slow-but-bounded reasoning commonly exceeds 180s; the 10-minute cap
+added no hits beyond the token budget. Tune against your own transcripts.
 
 ## Configuration
 
