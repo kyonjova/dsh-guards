@@ -141,7 +141,7 @@ See [cordis.patch.yml](./cordis.patch.yml) for the complete default configuratio
 
 ### `eaten-call` stall recovery uses prose steer instead of a synthetic failed tool result
 
-- **Design requirement:** When a model emits tool-call markup inside text or reasoning instead of the structured tool-calling channel, the spec recommends adding a fabricated failed tool result rather than relying on a prose steer alone, because the model otherwise assumes the call executed.
+- **Design requirement:** When a model emits tool-call markup inside text or reasoning instead of the structured tool-calling channel, the guard should add a fabricated failed tool result rather than relying on a prose steer alone, because the model otherwise assumes the call executed.
 - **Current behavior:** [lib/turn-guard.js](./lib/turn-guard.js) trims the stranded markup (when `trimMode: 'projection'`) and delivers a prose steer (`STALL_EATEN_CALL_TEXT` in [lib/prompts.js](./lib/prompts.js)) instructing the model to re-emit the call through the structured tool-calling channel. No synthetic `tool/result` event is appended.
 - **Why a standalone `tool/result` is not appended:** `@deepseek-ai/dsh-llm-pi-ai` serializes every `role: 'tool'` session message directly as a wire `toolResult` (`role: 'tool'`). OpenAI-compatible and DeepSeek `openai-completions` endpoints reject an orphan `role: 'tool'` message whose `tool_call_id` has no matching `tool_calls` entry in the preceding assistant message with HTTP 400.
 - **Safe way to close the gap:** If prose recovery proves insufficient in practice, close it by pairing two changes atomically:

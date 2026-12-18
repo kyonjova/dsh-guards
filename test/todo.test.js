@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import { buildSchemasteryConfig, createLiveConfig, readVolatile, resolveConfig } from '../lib/config.js'
 import { createGuardsCommandDefinition } from '../lib/commands.js'
 import { formatTodoNudgeText, MIN_TODO_NUDGE_CHARS, TODO_NUDGE_SUMMARY } from '../lib/prompts.js'
@@ -11,6 +10,7 @@ import {
   foldGuardsSessionEvent,
 } from '../lib/state.js'
 import { createTurnGuardHandlers, registerOutermostPreStep } from '../lib/turn-guard.js'
+import { importDshDependency } from './dsh-deps.js'
 
 function createTodoHarness(rawConfig = {}, options = {}) {
   const config = resolveConfig(rawConfig)
@@ -404,8 +404,7 @@ test('M2 regression: resolveConfig and Schemastery reject invalid todoIntervalSt
   const valid = resolveConfig({ budgets: { todoMaxReminderChars: MIN_TODO_NUDGE_CHARS } })
   assert.equal(valid.budgets.todoMaxReminderChars, MIN_TODO_NUDGE_CHARS)
 
-  const req = createRequire('/path/to/dsh/package.json')
-  const { default: z } = await import(req.resolve('@deepseek-ai/schemastery'))
+  const { default: z } = await importDshDependency('@deepseek-ai/schemastery')
   const Schema = buildSchemasteryConfig(z)
   assert.throws(() => Schema({ budgets: { todoIntervalSteps: 0 } }))
   assert.throws(() => Schema({ budgets: { todoMaxReminderChars: 512 } }))
@@ -458,8 +457,7 @@ test('missing or zero event.time falls back cleanly to step-only triggering with
 })
 
 test('H1 regression: registerOutermostPreStep stays outermost over { prepend: true } todo-reminder in all Cordis load orders', async () => {
-  const req = createRequire('/path/to/dsh/package.json')
-  const { Context } = await import(req.resolve('@deepseek-ai/cordis'))
+  const { Context } = await importDshDependency('@deepseek-ai/cordis')
 
   for (const order of ['guards-first', 'todo-first', 'guards-then-child-todo']) {
     const ctx = new Context()
@@ -539,8 +537,7 @@ test('H1 regression: registerOutermostPreStep stays outermost over { prepend: tr
 })
 
 test('HIGH-1 regression: registerOutermostPreStep survives same-tick prepend followed by fiber.restart() and fiber.update() without INACTIVE_EFFECT', async () => {
-  const req = createRequire('/path/to/dsh/package.json')
-  const { Context } = await import(req.resolve('@deepseek-ai/cordis'))
+  const { Context } = await importDshDependency('@deepseek-ai/cordis')
 
   for (const reloadAction of ['restart', 'update']) {
     const ctx = new Context()

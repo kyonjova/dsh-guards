@@ -4,12 +4,12 @@ import fs from 'node:fs'
 import vm from 'node:vm'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createRequire } from 'node:module'
 import {
   buildGuardsProjectionDefinition,
   createInitialProjectionState,
   foldGuardsSessionEvent,
 } from '../lib/state.js'
+import { importDshDependency } from './dsh-deps.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const clientBundlePath = path.join(__dirname, '..', 'lib', 'client.js')
@@ -146,8 +146,7 @@ test('client.js registers header control and turnTail banner slots and executes 
 })
 
 test('guards projection wire view memoizes reference across unrelated events and validates with Zod v4', async () => {
-  const req = createRequire('/path/to/dsh/package.json')
-  const { z: zod } = await import(req.resolve('zod'))
+  const { z: zod } = await importDshDependency('zod')
   const def = buildGuardsProjectionDefinition(zod)
   assert.ok(def.wire)
 
@@ -182,8 +181,7 @@ test('guards projection wire view memoizes reference across unrelated events and
 })
 
 test('guards projection wire view stays Object.is-stable when concurrent sessions interleave', async () => {
-  const req = createRequire('/path/to/dsh/package.json')
-  const { z: zod } = await import(req.resolve('zod'))
+  const { z: zod } = await importDshDependency('zod')
   const def = buildGuardsProjectionDefinition(zod)
 
   let stateA = foldGuardsSessionEvent(createInitialProjectionState(), {
