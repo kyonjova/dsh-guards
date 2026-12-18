@@ -6,28 +6,34 @@ Loop, stall, stop, reasoning-runaway, and no-finish runtime guards for DeepSeek 
 
 ### Install
 
-Install into the `web` profile:
+Install the published package into the `web` profile:
 
 ```sh
-dsh plugin --profile web add "file:$(pwd)"
+dsh plugin --profile web add dsh-guards
 ```
 
 Restart the running `dsh` web process after installing so the new plugin code
 and configuration load.
 
+To install directly from a local checkout instead:
+
+```sh
+dsh plugin --profile web add "file:$(pwd)"
+```
+
 To install across all local profiles (`web`, `dsh-tui`, `acp`, `headless`):
 
 ```sh
 for p in web dsh-tui acp headless; do
-  dsh plugin --profile "$p" add "file:$(pwd)"
+  dsh plugin --profile "$p" add dsh-guards
 done
 ```
 
-`file:` dependencies are copied into each profile's `node_modules`, not
-symlinked. Re-run the loop above after every code change to refresh the
-installed copies, then restart the running process for each profile (`web`
-when your `dsh` web process restarts; restart `dsh-tui`, `acp`, or `headless`
-when those processes next start).
+For local-checkout installs, `file:` dependencies are copied into each
+profile's `node_modules`, not symlinked. Re-run the install after every code
+change to refresh the installed copies, then restart the running process for
+each profile (`web` when your `dsh` web process restarts; restart `dsh-tui`,
+`acp`, or `headless` when those processes next start).
 
 ### Recommended active configuration (all profiles)
 

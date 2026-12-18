@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-guards",
+    "description": "Adds loop, stall, stop, reasoning-runaway, action, and todo-nudge runtime guards to DeepSeek Harness, with a session-header control, turn banners, and a Plugins configuration page."
+  }
+}
