@@ -55,7 +55,7 @@ function loadClientModule() {
 
 test('client.js registers header control and turnTail banner slots and executes /guards commands', async () => {
   const mod = loadClientModule()
-  assert.deepEqual([...mod.inject], ['slots', 'remote.commands'])
+  assert.deepEqual([...mod.inject], ['slots', 'remote', 'remote.commands'])
 
   const registeredSlots = []
   const executedCommands = []
