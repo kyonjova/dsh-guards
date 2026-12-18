@@ -16,7 +16,6 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { createTurnActionTracker } from '../lib/detectors/action.js'
 import { createStreamLoopDetectors } from '../lib/detectors/loop.js'
 import { createReasoningBudgetDetector, estimateReasoningTokens } from '../lib/detectors/reasoning.js'
 import { classifyStall } from '../lib/detectors/stall.js'
@@ -283,7 +282,6 @@ export function main(argv = process.argv) {
     loopHits: 0,
     stallHits: 0,
     reasoningHits: 0,
-    actionHits: 0,
     noFinishStreams: 0,
     reasoningBudgetTokens: opts.reasoningBudgetTokens,
     reasoningTimeBudgetMs: opts.reasoningTimeBudgetMs,
@@ -311,8 +309,6 @@ export function main(argv = process.argv) {
     const lines = text.split('\n')
     let sessionId = path.basename(path.dirname(file))
     let postCompaction = false
-    let actionTracker = createTurnActionTracker()
-    const toolCallsById = new Map()
 
     for (const line of lines) {
       if (!line.trim()) continue
@@ -327,52 +323,14 @@ export function main(argv = process.argv) {
         continue
       }
       if (ev.type === 'turn/start') {
-        actionTracker = createTurnActionTracker()
-        toolCallsById.clear()
         continue
       }
       if (ev.type === 'compaction/summary') {
         postCompaction = true
         continue
       }
-      if (ev.type === 'tool/call') {
-        if (ev.data?.callId) {
-          toolCallsById.set(ev.data.callId, {
-            name: ev.data.name,
-            arguments: ev.data.arguments,
-          })
-        }
-        continue
-      }
       if (ev.type === 'tool/result') {
         summary.toolResults++
-        const callId = ev.data?.message?.toolCallId
-        const call = callId ? toolCallsById.get(callId) : null
-        if (call) {
-          const resultText = extractBlockText(ev.data?.message?.content, 'text')
-          const hit = actionTracker.record({
-            toolName: call.name,
-            args: call.arguments,
-            resultText,
-            isError: Boolean(ev.data?.message?.isError),
-          })
-          if (hit) {
-            summary.actionHits++
-            bump(`action/${hit.signature}`)
-            if (summary.samples.length < opts.show) {
-              summary.samples.push({
-                guard: 'action',
-                signature: hit.signature,
-                channel: 'tool',
-                sessionId,
-                turn: ev.data?.turn ?? 0,
-                step: ev.data?.step ?? 0,
-                detail: hit.detail,
-                tail: snippet(resultText, 100),
-              })
-            }
-          }
-        }
         continue
       }
       if (ev.type !== 'assistant/message') continue
@@ -475,8 +433,7 @@ export function main(argv = process.argv) {
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n')
     if (
       opts.failOnHit &&
-      summary.loopHits + summary.stallHits + summary.reasoningHits + summary.actionHits + summary.noFinishStreams >
-        0
+      summary.loopHits + summary.stallHits + summary.reasoningHits + summary.noFinishStreams > 0
     ) {
       process.exitCode = 1
     }
@@ -490,7 +447,7 @@ export function main(argv = process.argv) {
   )
   console.log(
     `Hits: loop=${summary.loopHits}, stall=${summary.stallHits}, reasoning=${summary.reasoningHits}, ` +
-      `action=${summary.actionHits}, no-finish=${summary.noFinishStreams}`,
+      `no-finish=${summary.noFinishStreams}`,
   )
   console.log(
     `Reasoning budget: tokens>=${opts.reasoningBudgetTokens} or time>=${opts.reasoningTimeBudgetMs}ms ` +
@@ -513,7 +470,7 @@ export function main(argv = process.argv) {
   }
   if (
     opts.failOnHit &&
-    summary.loopHits + summary.stallHits + summary.reasoningHits + summary.actionHits + summary.noFinishStreams > 0
+    summary.loopHits + summary.stallHits + summary.reasoningHits + summary.noFinishStreams > 0
   ) {
     process.exitCode = 1
   }

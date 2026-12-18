@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createActionGuardHandler } from '../lib/action-guard.js'
 import { resolveConfig } from '../lib/config.js'
 import { TRIM_RECORD_TYPE } from '../lib/projection.js'
 import { createGuardsCommandDefinition } from '../lib/commands.js'
@@ -91,14 +90,6 @@ function createMockHarness(rawConfig = {}, harnessOptions = {}) {
     appendPluginRecord,
   })
 
-  const actionHandler = createActionGuardHandler({
-    config,
-    getProjectionState: () => projState,
-    getTurnState,
-    createUserMessage: (input) => ({ role: 'user', id: `msg-act-${Date.now()}`, ...input }),
-    appendPluginRecord,
-  })
-
   return {
     config,
     agent,
@@ -107,7 +98,6 @@ function createMockHarness(rawConfig = {}, harnessOptions = {}) {
     emitSessionEvent,
     streamHandler,
     turnHandlers,
-    actionHandler,
     command,
     getCompactionCalls: () => compactionCalls,
     getTurnState: () => turnStates.get(agent.id),
@@ -264,35 +254,6 @@ test('/guards command toggles observeOnly and individual guards durably', async 
   assert.ok(h.pluginRecords.some((r) => r.type === CONFIG_RECORD_TYPE))
 })
 
-test('action guard respects enabled/observeOnly flags and stubs large duplicate results when active', async () => {
-  const h = createMockHarness({
-    observeOnly: false,
-    guards: { action: true },
-    budgets: { actionLargeStubChars: 512 },
-  })
-  h.emitSessionEvent('turn/start', { turn: 1 })
-  h.emitSessionEvent('step/start', { turn: 1, step: 1 })
-
-  const bigOutput = 'repeated_large_payload_line\n'.repeat(30)
-  const exec = { name: 'read_file', arguments: { path: '/repo/large.txt' }, agent: h.agent }
-  const result = { isError: false, content: [{ type: 'text', text: bigOutput }] }
-
-  const d1 = await h.actionHandler(exec, result, async () => ({ kind: 'accept' }))
-  assert.equal(d1.kind, 'accept')
-  assert.equal(d1.content, undefined)
-  assert.equal(d1.additionalContexts, undefined)
-
-  const d2 = await h.actionHandler(exec, result, async () => ({ kind: 'accept' }))
-  assert.equal(d2.kind, 'accept')
-  assert.ok(Array.isArray(d2.content))
-  assert.match(d2.content[0].text, /omitted duplicate read_file output/)
-  assert.ok(Array.isArray(d2.additionalContexts) && d2.additionalContexts.length === 1)
-
-  const ev = h.pluginRecords.find((r) => r.type === EVENT_RECORD_TYPE && r.data.guard === 'action')
-  assert.ok(ev)
-  assert.equal(ev.data.action, 'stub')
-})
-
 test('projection mode trims on fire 1, runs second-strike ramp repair on fire 2, and forces compaction on fire 3', async () => {
   const h = createMockHarness({ observeOnly: false, trimMode: 'projection' })
   h.emitSessionEvent('turn/start', { turn: 1 })
@@ -407,19 +368,23 @@ test('stale pendingLoopHit from step 1 cannot trim or fire against step 2 assist
   assert.equal(h.steers.length, 0)
 })
 
-test('/guards enable all and disable all toggle action and todo alongside loop, stall, stop', () => {
-  const h = createMockHarness({ observeOnly: true, guards: { action: false, todo: false } })
+test('/guards enable all and disable all toggle loop, stall, stop, and reasoning', () => {
+  const h = createMockHarness({ observeOnly: true, guards: { stall: false, reasoning: false } })
   const en = h.command.handler({ agent: h.agent, rawInput: 'enable all' })
   assert.equal(en.kind, 'success')
-  assert.equal(h.getProjState().configOverrides.action, true)
-  assert.equal(h.getProjState().configOverrides.todo, true)
+  assert.equal(h.getProjState().configOverrides.stall, true)
+  assert.equal(h.getProjState().configOverrides.reasoning, true)
   assert.equal(h.getProjState().configOverrides.loop, true)
+  assert.equal(h.getProjState().configOverrides.stop, true)
+  assert.equal(h.getProjState().configOverrides.action, undefined)
+  assert.equal(h.getProjState().configOverrides.todo, undefined)
 
   const dis = h.command.handler({ agent: h.agent, rawInput: 'disable all' })
   assert.equal(dis.kind, 'success')
-  assert.equal(h.getProjState().configOverrides.action, false)
-  assert.equal(h.getProjState().configOverrides.todo, false)
   assert.equal(h.getProjState().configOverrides.loop, false)
+  assert.equal(h.getProjState().configOverrides.stall, false)
+  assert.equal(h.getProjState().configOverrides.stop, false)
+  assert.equal(h.getProjState().configOverrides.reasoning, false)
 })
 
 test('R1 regression: completed tool call followed by looping text is counted, steered via pre-step, and halts at budget', async () => {

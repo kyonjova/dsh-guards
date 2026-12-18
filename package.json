@@ -1,7 +1,7 @@
 {
   "name": "dsh-guards",
-  "version": "0.1.0",
-  "description": "Loop, stall, stop, reasoning-runaway, action, todo-nudge, and no-finish runtime guards for DeepSeek Harness (DSH).",
+  "version": "0.2.0",
+  "description": "Loop, stall, stop, reasoning-runaway, and no-finish runtime guards for DeepSeek Harness (DSH).",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -13,7 +13,6 @@
     "./detectors/reasoning": "./lib/detectors/reasoning.js",
     "./detectors/stall": "./lib/detectors/stall.js",
     "./detectors/stop": "./lib/detectors/stop.js",
-    "./detectors/action": "./lib/detectors/action.js",
     "./projection": "./lib/projection.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",

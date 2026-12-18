@@ -99,7 +99,7 @@ test('client.js registers header control and turnTail banner slots and executes 
   const guardsView = {
     observeOnly: true,
     trimMode: 'bounded-cut',
-    enabled: { loop: true, stall: true, stop: true, reasoning: true, action: false, todo: true },
+    enabled: { loop: true, stall: true, stop: true, reasoning: true },
     lastEvent: {
       guard: 'loop',
       signature: 'verbatim-tail-repeat',
@@ -116,33 +116,33 @@ test('client.js registers header control and turnTail banner slots and executes 
   assert.equal(tree.type, 'div')
   assert.equal(tree.props['data-dsh-guards-control'], 'true')
 
-  // Verify GuardsTurnBanner renders only for matching turn and supports todo guard disable button.
+  // Verify GuardsTurnBanner renders only for matching turn and supports reasoning guard disable button.
   const Banner = registeredSlots[1].component
   assert.equal(Banner({ turn: { turn: 1 }, useProjection: () => guardsView, runCommand: injected.runCommand }), null)
   const bannerTree = Banner({ turn: { turn: 2 }, useProjection: () => guardsView, runCommand: injected.runCommand })
   assert.equal(bannerTree.type, 'div')
   assert.equal(bannerTree.props['data-dsh-guards-banner'], 'observe')
 
-  const todoBannerTree = Banner({
+  const reasoningBannerTree = Banner({
     turn: { turn: 3 },
     useProjection: () => ({
       ...guardsView,
       lastEvent: {
-        guard: 'todo',
-        signature: 'stale-steps',
-        channel: 'turn',
+        guard: 'reasoning',
+        signature: 'reasoning-runaway',
+        channel: 'reasoning',
         turn: 3,
         step: 9,
-        action: 'nudge',
+        action: 'steer',
         fireCount: 1,
         time: 456,
       },
     }),
     runCommand: injected.runCommand,
   })
-  assert.equal(todoBannerTree.type, 'div')
-  assert.equal(todoBannerTree.props['data-dsh-guards-banner'], 'nudge')
-  assert.equal(todoBannerTree.children[1].children[0], 'Disable todo')
+  assert.equal(reasoningBannerTree.type, 'div')
+  assert.equal(reasoningBannerTree.props['data-dsh-guards-banner'], 'steer')
+  assert.equal(reasoningBannerTree.children[1].children[0], 'Disable reasoning')
 })
 
 test('guards projection wire view memoizes reference across unrelated events and validates with Zod v4', async () => {
@@ -156,6 +156,8 @@ test('guards projection wire view memoizes reference across unrelated events and
   assert.equal(v1.observeOnly, true)
   assert.equal(v1.trimMode, 'bounded-cut')
   assert.equal(v1.enabled.reasoning, true)
+  assert.equal('action' in v1.enabled, false)
+  assert.equal('todo' in v1.enabled, false)
 
   // Unrelated event (user/message) must preserve exact wire view reference.
   state = foldGuardsSessionEvent(state, {
@@ -188,13 +190,13 @@ test('guards projection wire view stays Object.is-stable when concurrent session
     type: 'plugin:dsh-guards/config',
     seq: 0,
     time: 1,
-    data: { observeOnly: false, trimMode: 'bounded-cut', loop: true, stall: true, stop: true, action: false },
+    data: { observeOnly: false, trimMode: 'bounded-cut', loop: true, stall: true, stop: true, reasoning: true },
   })
   const stateB = foldGuardsSessionEvent(createInitialProjectionState(), {
     type: 'plugin:dsh-guards/config',
     seq: 0,
     time: 1,
-    data: { observeOnly: true, trimMode: 'projection', loop: true, stall: false, stop: true, action: true },
+    data: { observeOnly: true, trimMode: 'projection', loop: true, stall: false, stop: true, reasoning: false },
   })
 
   const viewA1 = def.wire.view(stateA)
@@ -202,6 +204,9 @@ test('guards projection wire view stays Object.is-stable when concurrent session
   assert.equal(viewA1.observeOnly, false)
   assert.equal(viewB1.observeOnly, true)
   assert.equal(viewA1.enabled.reasoning, true)
+  assert.equal(viewB1.enabled.reasoning, false)
+  assert.equal('action' in viewA1.enabled, false)
+  assert.equal('todo' in viewA1.enabled, false)
 
   // Session A folds an unrelated event after Session B rendered; Object.is identity must hold!
   stateA = foldGuardsSessionEvent(stateA, {
@@ -225,46 +230,43 @@ test('plugins.row.config GuardsConfigPage computes minimal set/unset mutation op
 
   assert.equal(
     GuardsConfigPage({ view: 'summary' }),
-    'Configure global defaults for loop, stall, stop, reasoning, action, and todo-nudge guards.',
+    'Configure global defaults for loop, stall, stop, and reasoning-runaway guards.',
   )
 
   const accepted = normalizeConfigSnapshot({
     observeOnly: true,
     trimMode: 'bounded-cut',
-    guards: { loop: true, stall: true, stop: true, reasoning: true, action: false, todo: true },
-    budgets: { todoIntervalSteps: 8, todoIntervalMinutes: 5, todoMaxReminderChars: 8192 },
+    guards: { loop: true, stall: true, stop: true, reasoning: true },
+    budgets: { stopCloseoutTurns: 2 },
   })
   assert.equal(accepted.guards.reasoning, true)
+  assert.equal('action' in accepted.guards, false)
+  assert.equal('todo' in accepted.guards, false)
   assert.equal(accepted.budgets.reasoningBudgetTokens, '16000')
   assert.equal(accepted.budgets.reasoningTimeBudgetMs, '600000')
   assert.equal(accepted.budgets.reasoningHaltFire, '9')
+  assert.equal('todoIntervalSteps' in accepted.budgets, false)
+  assert.equal('actionWarnCount' in accepted.budgets, false)
 
   // No changes -> zero ops, zero errors.
   assert.deepEqual(JSON.parse(JSON.stringify(computeMutationOps(accepted, accepted))), { ops: [], errors: {} })
 
-  // Editing observeOnly, guards.todo/reasoning, and budgets.todoIntervalSteps emits minimal nested set ops.
+  // Editing observeOnly, guards.reasoning, and budgets.stopCloseoutTurns emits minimal nested set ops.
   const edited = {
     ...accepted,
     observeOnly: false,
-    guards: { ...accepted.guards, todo: false, reasoning: false },
-    budgets: { ...accepted.budgets, todoIntervalSteps: '12' },
+    guards: { ...accepted.guards, reasoning: false },
+    budgets: { ...accepted.budgets, stopCloseoutTurns: '3' },
   }
   const { ops, errors } = JSON.parse(JSON.stringify(computeMutationOps(edited, accepted)))
   assert.deepEqual(errors, {})
   assert.deepEqual(ops, [
     { op: 'set', path: ['observeOnly'], value: false },
-    { op: 'set', path: ['guards', 'todo'], value: false },
     { op: 'set', path: ['guards', 'reasoning'], value: false },
-    { op: 'set', path: ['budgets', 'todoIntervalSteps'], value: 12 },
+    { op: 'set', path: ['budgets', 'stopCloseoutTurns'], value: 3 },
   ])
 
-  // Invalid todoMaxReminderChars < 681 produces field error and blocks ops.
-  const bad = {
-    ...accepted,
-    budgets: { ...accepted.budgets, todoMaxReminderChars: '500' },
-  }
-  const badRes = computeMutationOps(bad, accepted)
-  assert.ok(badRes.errors.todoMaxReminderChars)
+  // Invalid reasoningBudgetTokens < 256 produces a field error.
   const badReasoning = computeMutationOps(
     { ...accepted, budgets: { ...accepted.budgets, reasoningBudgetTokens: '100' } },
     accepted,
@@ -276,15 +278,14 @@ test('plugins.row.config GuardsConfigPage computes minimal set/unset mutation op
     JSON.stringify(
       computeResetOps({
         observeOnly: false,
-        guards: { todo: false, reasoning: false },
-        budgets: { todoIntervalSteps: 12 },
+        guards: { reasoning: false },
+        budgets: { stopCloseoutTurns: 3 },
       }),
     ),
   )
   assert.deepEqual(resetOps, [
     { op: 'unset', path: ['observeOnly'] },
-    { op: 'unset', path: ['guards', 'todo'] },
     { op: 'unset', path: ['guards', 'reasoning'] },
-    { op: 'unset', path: ['budgets', 'todoIntervalSteps'] },
+    { op: 'unset', path: ['budgets', 'stopCloseoutTurns'] },
   ])
 })
