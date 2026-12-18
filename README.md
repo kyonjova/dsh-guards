@@ -6,7 +6,7 @@ Loop, stall, stop, and no-finish runtime guards for DeepSeek Harness (`@deepseek
 
 ### Install
 
-Install into the `web` profile (and optionally `dsh-tui`, `acp`, `headless`):
+Install into the `web` profile:
 
 ```sh
 dsh plugin --profile web add "file:$(pwd)"
@@ -21,6 +21,41 @@ for p in web dsh-tui acp headless; do
 done
 systemctl --user restart dsh-web.service
 ```
+
+`file:` dependencies are copied into each profile's `node_modules`, not
+symlinked. Re-run the loop above after every code change to refresh the
+installed copies, then restart the running process for each profile (`web` via
+`systemctl --user restart dsh-web.service`; restart `dsh-tui`, `acp`, or
+`headless` when those processes next start).
+
+### Recommended active configuration (all profiles)
+
+The bundled [cordis.patch.yml](./cordis.patch.yml) keeps the conservative
+`observeOnly: true` default for first-time rollouts. For a working local
+deployment, enable active intervention in each profile's
+`~/.dsh/profiles/<profile>/cordis.patch.yml` with an id-targeted override:
+
+```yaml
+- id: guards
+  name: dsh-guards
+  config:
+    observeOnly: false
+    trimMode: projection
+    guards:
+      loop: true
+      stall: true
+      stop: true
+      action: true
+      todo: true
+```
+
+This enables loop, stall, stop, action, and todo guards with projection-based
+request trimming while preserving raw stored transcripts. Apply the same block
+to `web`, `dsh-tui`, `acp`, and `headless` so every profile uses the same
+active policy; each profile's patch layer overrides the bundle defaults
+independently. Restart the profile's process after editing (for `web`:
+`systemctl --user restart dsh-web.service`), or use `/guards` in a session for
+temporary per-session overrides.
 
 ### Uninstall / Rollback
 
